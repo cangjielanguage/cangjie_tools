@@ -11,7 +11,9 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include "Utility/Singleton.h"
 #include "Data/Hprof.h"
 #include "Analyzer/DatabaseCache.h"
@@ -162,30 +164,38 @@ public:
     bool StartReportServer(int port = 8080);
     static void SetProgramStartTime();
     void SetDumpReport(bool dump) { m_dumpReport = dump; }
+    void SetDeferHeapTablesRelease(bool defer) { m_deferHeapTablesRelease = defer; }
+    void SetSkipRetainedPropagation(bool skip) { m_skipRetainedPropagation = skip; }
+    void ReleaseParseTables();
+    void ReleaseSnapshotMetadata();
+
+    static constexpr uint8_t kKindInstance = 1;
+    static constexpr uint8_t kKindArray = 2;
 
 private:
-    bool m_dumpReport = false;
+    static constexpr uint32_t kNoIndex = UINT32_MAX;
 
-    struct Object {
-        Hprof::ID id;
-        std::string name;
+    bool m_dumpReport = false;
+    bool m_deferHeapTablesRelease = false;
+    bool m_skipRetainedPropagation = false;
+
+    friend class HeapSinkParserV1;
+    friend class HeapSinkParserV2;
+    friend void SinkPrimitiveArrayDump(HprofParserBase& parser, HeapAnalyzer& analyzer,
+                                       bool verbose, ObjectCategory category);
+
+    struct LocalRef {
+        Hprof::ID id = 0;
+        uint32_t nameId = 0;
         uint64_t size = 0;
         uint64_t retainedSize = 0;
-        std::unordered_set<Hprof::ID> outRef;
-        std::unordered_set<Hprof::ID> inRef;
-        uint8_t category = 0;
-
-        Object(Hprof::ID id)
-        {
-            this->id = id;
-        }
     };
 
     struct Frame {
         std::string name;
         std::string fileName;
         int line;
-        std::vector<std::shared_ptr<Object>> locals;
+        std::vector<LocalRef> locals;
     };
 
     struct Thread {
@@ -194,11 +204,19 @@ private:
     };
 
     void AnalyzeObject();
-    void AnalyzeInstance();
-    void AnalyzeArray();
+    void ResolveInstances();
+    void ResolveArrays();
     void AnalyzeThread();
     void FilterPlaceholderObjects();
-    std::shared_ptr<Object> GetObject(Hprof::ID id);
+    void BuildEdges();
+    void PropagateRetainedSizes();
+    void SortObjects();
+    void CompactObjects(const std::vector<uint32_t>& newPos);
+    void RehashIndexTable();
+    uint32_t InternName(const std::string& name);
+    uint32_t GetOrCreateIndex(Hprof::ID id);
+    uint32_t FindIndex(Hprof::ID id) const;
+    LocalRef ResolveLocal(Hprof::ID id);
 
     inline uint64_t Align(uint64_t size)
     {
@@ -208,13 +226,34 @@ private:
 
     std::string m_data;
     Hprof m_hprof;
-    std::vector<std::shared_ptr<Object>> m_objects;
     std::vector<Thread> m_threads;
     uint32_t m_fileSize;
     std::string m_filePath;
     cjprof::SourceFingerprint m_sourceFp = {};
     bool m_sourceFpValid = false;
-    std::unordered_map<Hprof::ID, std::shared_ptr<HeapAnalyzer::Object>> objects_cache;
+
+    std::vector<uint64_t> m_ids;
+    std::vector<uint32_t> m_nameIds;
+    std::vector<uint64_t> m_sizes;
+    std::vector<uint64_t> m_retainedSizes;
+    std::vector<uint8_t> m_categories;
+    std::vector<std::string> m_names;
+    std::vector<uint32_t> m_nameRanks;
+    uint32_t m_emptyNameId = 0;
+    std::vector<uint32_t> m_outEdges;
+    std::vector<uint32_t> m_outOffsets;
+    std::vector<uint32_t> m_inEdges;
+    std::vector<uint32_t> m_inOffsets;
+    std::vector<std::pair<uint32_t, uint32_t>> m_edgePairs;
+    std::vector<uint8_t> m_objKind;
+    std::vector<uint64_t> m_clsIds;
+    std::vector<uint64_t> m_arrClsIds;
+    std::vector<uint32_t> m_arrayLens;
+    std::vector<uint8_t> m_elemTypes;
+    std::vector<uint32_t> m_indexVals;
+    size_t m_indexMask = 0;
+    size_t m_indexCount = 0;
+    std::unordered_map<std::string, uint32_t> m_nameIntern;
 };
 
 #endif // HEAP_ANALYZER_H

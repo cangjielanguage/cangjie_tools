@@ -44,7 +44,7 @@ bool Hprof::Parse(const std::string &data, bool verbose)
 
     // Strategy pattern: create appropriate parser based on format version
     if (ident == m_headerFlagV2) {
-        m_parser = std::make_unique<HprofParserV2>(*m_data);
+        m_parser = m_parserFactory ? m_parserFactory(*m_data, true) : std::make_unique<HprofParserV2>(*m_data);
         // V2 format: ID size is dynamic, read from file header (4 or 8)
         m_data->idSize = HprofParserBase::SwapEndian(header->idSize);
         if ((m_data->idSize != 4) && (m_data->idSize != 8)) {
@@ -52,7 +52,7 @@ bool Hprof::Parse(const std::string &data, bool verbose)
             return false;
         }
     } else if (ident == m_headerFlagV1) {
-        m_parser = std::make_unique<HprofParserV1>(*m_data);
+        m_parser = m_parserFactory ? m_parserFactory(*m_data, false) : std::make_unique<HprofParserV1>(*m_data);
         // V1 format: ID size is fixed to 8 bytes (set in HprofParserV1 constructor)
     } else {
         fprintf(stderr, "error: Invalid file contents or file format.\n");
@@ -126,7 +126,18 @@ bool Hprof::Parse(const std::string &data, bool verbose)
         return false;
     }
 
+    m_parser.reset();
     return true;
+}
+
+void Hprof::ReleaseHeapTables()
+{
+    if (!m_data) {
+        return;
+    }
+    std::map<ID, Instance>().swap(m_data->instances);
+    std::unordered_map<ID, Array>().swap(m_data->arrays);
+    std::unordered_map<ID, ObjectCategory>().swap(m_data->objectCategories);
 }
 
 void Hprof::ParseHeapDump(bool verbose)
@@ -246,6 +257,10 @@ void Hprof::ParseHeapDumpStructArrayDump(bool verbose, ObjectCategory category)
 
 void Hprof::ParseHeapDumpPrimitiveArrayDump(bool verbose, ObjectCategory category)
 {
+    if (m_parser->HasGraphSink()) {
+        m_parser->ParseHeapDumpPrimitiveArrayDump(verbose, category);
+        return;
+    }
     size_t startPos = m_parser->GetCurPos() - sizeof(u1);
     ID id = m_parser->ReadId();
 

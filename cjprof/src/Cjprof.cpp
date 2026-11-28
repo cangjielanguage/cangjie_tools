@@ -627,6 +627,8 @@ bool ParseHeapSnapshotFile(std::string& filePath)
     if (!analyzer.SetData(canonPath)) {
         return false;
     }
+    analyzer.SetDeferHeapTablesRelease(true);
+    analyzer.SetSkipRetainedPropagation(true);
     if (!analyzer.Analyze(false)) {
         return false;
     }
@@ -634,6 +636,8 @@ bool ParseHeapSnapshotFile(std::string& filePath)
     // HeapAnalyzer -> RawHeapSnapshot
     RawHeapSnapshotData rhsd = {};
     rhsd.rhs = analyzer.GetRawHeapSnapshot();
+    analyzer.ReleaseParseTables();
+    analyzer.ReleaseSnapshotMetadata();
     if (rhsd.rhs.nodeCount == 0) {
         return false;
     }
