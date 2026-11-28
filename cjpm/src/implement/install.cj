@@ -155,9 +155,12 @@ func installProject(installConfig: InstallConfig): Bool {
     installConfig.globalConfig.ldPath = buildConfig.globalConfig.ldPath
     installConfig.globalConfig.originDir = buildConfig.globalConfig.originDir
 
-    let flag = installBinary(installConfig)
-    saveInstallList(installConfig.root)
-    return flag
+    let installed = installBinary(installConfig)
+    let saved = saveInstallList(installConfig.root)
+    if (!installed || !saved) {
+        return false
+    }
+    return buildConfig.globalConfig.isSkipScript || runScript(buildConfig.scriptConfig, Post, "install")
 }
 
 func isSkipBuild(installConfig: InstallConfig): Bool {

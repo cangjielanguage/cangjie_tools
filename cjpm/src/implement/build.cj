@@ -90,19 +90,7 @@ public func doBuild(tomlInfo: TomlInfo, buildConfig: BuildConfig, isScriptDep!: 
         return false
     }
 
-    if (!isScriptDep) {
-        if (!runScript(buildConfig.scriptConfig, Post, "build")) {
-            return false
-        }
-
-        if (buildConfig.globalConfig.isInstall) {
-            if (!runScript(buildConfig.scriptConfig, Post, "install")) {
-                return false
-            }
-        }
-    }
-
-    return true
+    return isScriptDep || runScript(buildConfig.scriptConfig, Post, "build")
 }
 
 // Check top-level build-related configuration
