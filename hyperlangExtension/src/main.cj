@@ -107,8 +107,9 @@ main(args: Array<String>) {
             return 1
         }
 
+        var generationExitCode: Int64 = 0
         if (!cla.arkpath.isEmpty()) {
-            generateCangjieBindingsForC(cla.cjModuleName, cla.arkpath, dir.toString())
+            generationExitCode = generateCangjieBindingsForC(cla.cjModuleName, cla.arkpath, dir.toString())
         } else {
             let fileInfos = ArrayList<FileInfo>()
             let inputDir = Path(cla.directoryPath)
@@ -118,7 +119,7 @@ main(args: Array<String>) {
                 return 1
             }
 
-            let futureList = ArrayList<Future<Unit>>()
+            let futureList = ArrayList<Future<Int64>>()
             fileInfos |> forEach { fileInfo => 
                 let future = spawn {
                     generateCangjieBindingsForC(cla.cjModuleName, fileInfo.path.toString(), dir.toString())
@@ -126,8 +127,20 @@ main(args: Array<String>) {
                 futureList.add(future)
             }
             for (f in futureList) {
-                f.get()
+                let returnCode = f.get()
+                // Keep the first non-zero return code so that one failed header does not get
+                // hidden by later successful ones.
+                if (returnCode != 0 && generationExitCode == 0) {
+                    generationExitCode = returnCode
+                }
             }
+        }
+        // Propagate the generation failure to the process exit code, otherwise callers that rely
+        // on "exit code 0 means success" (CI pipelines, scripts, the HLT test framework) cannot
+        // detect that no product was generated.
+        if (generationExitCode != 0) {
+            println("Error: generation failed! C to cangjie bindings generation returned non-zero exit code ${generationExitCode}.")
+            return generationExitCode
         }
         println("========Generate C to cangjie bindings end!========")
         let end = MonoTime.now()
@@ -171,10 +184,13 @@ main(args: Array<String>) {
     return 0
 }
 
-func generateCangjieBindingsForC(moduleName: String, filePath: String, outDir: String): Unit {
+// Generates the Cangjie bindings of the given C header file.
+// Returns 0 on success, otherwise the exit code reported by cjbind (or 1 for internal errors),
+// so that the caller can propagate the failure through the hle process exit code.
+func generateCangjieBindingsForC(moduleName: String, filePath: String, outDir: String): Int64 {
     if (!filePath.endsWith(".h")) {
-        println("Warning: The input file is not a .h file: " + filePath)
-        return
+        println("Error: generation failed! The input file is not a .h file: " + filePath)
+        return 1
     }
 
     let outputFileName = getFileName(filePath).replace(".h", ".cj")
@@ -189,7 +205,11 @@ func generateCangjieBindingsForC(moduleName: String, filePath: String, outDir: S
     }
     cjbindArguments.add(all: ["-p", moduleName, "-o", outDir + outputFileName, filePath, "--"])
     for (arg in cla.clangArgs.split(" ")) {
-        cjbindArguments.add(arg)
+        // Do not forward empty tokens (e.g. --clang-args="" or duplicated spaces), they would be
+        // treated as a bogus clang input and make cjbind fail for a valid header.
+        if (!arg.isEmpty()) {
+            cjbindArguments.add(arg)
+        }
     }
 
     try {
@@ -197,9 +217,11 @@ func generateCangjieBindingsForC(moduleName: String, filePath: String, outDir: S
         if (returnCode != 0) {
             println("Error: cjbind generate failed, return code is ${returnCode}.")
         }
+        return returnCode
     } catch (e: Exception) {
         println(e.message)
         e.printStackTrace()
+        return 1
     }
 }
 
