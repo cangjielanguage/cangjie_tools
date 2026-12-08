@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "Cjprof.h"
+#include "Analyzer/HeapAnalyzer.h"
 
 namespace {
 
@@ -37,6 +38,32 @@ std::string ResolveDataFile(const std::string& name) {
 }
 
 }  // namespace
+
+TEST(CjprofSmoke, DefaultAnalysisPreservesArrayMetadata) {
+    HeapAnalyzer analyzer;
+    ASSERT_TRUE(analyzer.SetData(ResolveDataFile("heap.data")));
+    ASSERT_TRUE(analyzer.Analyze(false));
+    auto before = analyzer.GetRawHeapSnapshot();
+    analyzer.ReleaseParseTables();
+    analyzer.ReleaseParseTables();
+    auto after = analyzer.GetRawHeapSnapshot();
+    ASSERT_EQ(before.nodes.size(), after.nodes.size());
+    size_t arrayCount = 0;
+    uint64_t totalLength = 0;
+    for (size_t i = 0; i < before.nodes.size(); ++i) {
+        EXPECT_EQ(before.nodes[i].id, after.nodes[i].id);
+        EXPECT_EQ(before.nodes[i].type, after.nodes[i].type);
+        EXPECT_EQ(before.nodes[i].arrayLen, after.nodes[i].arrayLen);
+        if (after.nodes[i].type == RawHeapSnapshot::ARRAY) {
+            ++arrayCount;
+            totalLength += after.nodes[i].arrayLen;
+        }
+    }
+    EXPECT_EQ(arrayCount, 12u);
+    EXPECT_EQ(totalLength, 233u);
+    analyzer.ReleaseSnapshotMetadata();
+    analyzer.ReleaseSnapshotMetadata();
+}
 
 // Parse a single heap snapshot and confirm the snapshot is registered.
 TEST(CjprofSmoke, ParseSingleHeapSnapshot) {

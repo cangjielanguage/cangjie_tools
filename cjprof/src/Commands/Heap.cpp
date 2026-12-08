@@ -50,6 +50,8 @@ int Heap::Execute(int argc, char **argv)
         return analyzer.StartReportServer(m_cfg.reportPort) ? OK : ERR;
     }
 
+    analyzer.ReleaseSnapshotMetadata();
+
     if (!m_cfg.showThread && !m_cfg.showReference) {
         analyzer.ShowObject();
     }

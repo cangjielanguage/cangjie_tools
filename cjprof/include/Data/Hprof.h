@@ -11,6 +11,7 @@
 #include <map>
 #include <vector>
 #include <memory>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include "Data/HprofData.h"
@@ -120,6 +121,14 @@ public:
         return m_data ? m_data->objectCategories : HprofData::emptyObjectCategories;
     }
 
+    void ReleaseHeapTables();
+
+    using ParserFactory = std::function<std::unique_ptr<HprofParserBase>(HprofData&, bool)>;
+    void SetParserFactory(ParserFactory factory)
+    {
+        m_parserFactory = std::move(factory);
+    }
+
 private:
     enum Tag : u1 {
         STRING = 0x01,
@@ -203,6 +212,7 @@ private:
 
     // Strategy pattern: parser selected based on format version, holds reference to m_data
     std::unique_ptr<HprofParserBase> m_parser;
+    ParserFactory m_parserFactory;
 
     // Data for generation (not parsed from file)
     std::string m_outputData;

@@ -104,6 +104,14 @@ public:
     virtual void ParseHeapDumpObjectArrayDump(bool verbose, ObjectCategory category = ObjectCategory::INSTANCE_OBJECT) = 0;
     virtual void ParseHeapDumpStructArrayDump(bool verbose, ObjectCategory category = ObjectCategory::INSTANCE_OBJECT) = 0;
 
+    virtual bool HasGraphSink() const { return false; }
+    virtual void ParseHeapDumpPrimitiveArrayDump(bool verbose,
+        ObjectCategory category = ObjectCategory::INSTANCE_OBJECT)
+    {
+        (void)verbose;
+        (void)category;
+    }
+
     // Common methods
     void SetData(const std::string &data);
     size_t GetCurPos() const { return m_curPos; }

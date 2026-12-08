@@ -8,12 +8,13 @@
 #include <sstream>
 #include <algorithm>
 #include <functional>
-#include <set>
 #include <queue>
 #include <iostream>
 #include <atomic>
 #include <chrono>
+#include <cinttypes>
 #include <iomanip>
+#include <numeric>
 #include "Analyzer/HeapAnalyzer.h"
 #include "Analyzer/Logger.h"
 
@@ -28,6 +29,279 @@ static std::string GetStringSafe(const std::map<Hprof::ID, std::string>& strings
 static void AddPhase(const std::string& name, uint64_t ms)
 {
     g_phaseBreakdown.emplace_back(name, ms);
+}
+
+class HeapSinkParserV1 : public HprofParserV1 {
+public:
+    HeapSinkParserV1(HprofData& data, HeapAnalyzer& analyzer)
+        : HprofParserV1(data), m_analyzer(analyzer) {}
+
+    bool HasGraphSink() const override { return true; }
+
+    void ParseHeapDumpPrimitiveArrayDump(bool verbose, ObjectCategory category) override
+    {
+        SinkPrimitiveArrayDump(*this, m_analyzer, verbose, category);
+    }
+
+    void ParseHeapDumpInstanceDump(bool verbose, ObjectCategory category) override;
+
+    void ParseHeapDumpObjectArrayDump(bool verbose, ObjectCategory category) override;
+
+    void ParseHeapDumpStructArrayDump(bool verbose, ObjectCategory category) override;
+
+private:
+    HeapAnalyzer& m_analyzer;
+};
+
+class HeapSinkParserV2 : public HprofParserV2 {
+public:
+    HeapSinkParserV2(HprofData& data, HeapAnalyzer& analyzer)
+        : HprofParserV2(data), m_analyzer(analyzer) {}
+
+    bool HasGraphSink() const override { return true; }
+
+    void ParseHeapDumpPrimitiveArrayDump(bool verbose, ObjectCategory category) override
+    {
+        SinkPrimitiveArrayDump(*this, m_analyzer, verbose, category);
+    }
+
+    void ParseHeapDumpInstanceDump(bool verbose, ObjectCategory category) override;
+
+    void ParseHeapDumpObjectArrayDump(bool verbose, ObjectCategory category) override;
+
+    void ParseHeapDumpStructArrayDump(bool verbose, ObjectCategory category) override;
+
+private:
+    HeapAnalyzer& m_analyzer;
+};
+
+void SinkPrimitiveArrayDump(HprofParserBase& parser, HeapAnalyzer& an, bool verbose, ObjectCategory category)
+{
+    size_t startPos = parser.GetCurPos() - sizeof(HprofParserBase::u1);
+    HprofParserBase::ID id = parser.ReadId();
+
+    auto numRec = parser.ReadAs<HprofParserBase::u4>();
+    if (numRec == nullptr) {
+        return;
+    }
+    uint32_t idx = an.GetOrCreateIndex(id);
+    an.m_objKind[idx] |= HeapAnalyzer::kKindArray;
+    an.m_arrayLens[idx] = HprofParserBase::SwapEndian(*numRec);
+    parser.SetCurPos(parser.GetCurPos() + sizeof(HprofParserBase::u4));
+
+    auto typeRec = parser.ReadAs<HprofParserBase::u1>();
+    if (typeRec == nullptr) {
+        return;
+    }
+    an.m_elemTypes[idx] = *typeRec;
+    parser.SetCurPos(parser.GetCurPos() + sizeof(HprofParserBase::u1));
+
+    an.m_categories[idx] = static_cast<uint8_t>(
+        category == ObjectCategory::INSTANCE_OBJECT ? ObjectCategory::PRIMITIVE_ARRAY : category);
+    if (verbose) {
+        printf("[PRIMITIVE ARRAY DUMP@0x%zx] id = 0x%" PRIx64 ", num = %u, type = %u\n",
+            startPos, id, an.m_arrayLens[idx], an.m_elemTypes[idx]);
+    }
+}
+
+void HeapSinkParserV2::ParseHeapDumpInstanceDump(bool verbose, ObjectCategory category)
+{
+    size_t startPos = m_curPos;
+    ID id = ReadId();
+    u4 cls = ReadAndSwap<u4>();
+    u4 num = ReadAndSwap<u4>();
+
+    uint32_t idx = m_analyzer.GetOrCreateIndex(id);
+    m_analyzer.m_objKind[idx] |= HeapAnalyzer::kKindInstance;
+    m_analyzer.m_clsIds[idx] = cls;
+    m_analyzer.m_categories[idx] = static_cast<uint8_t>(category);
+
+    if (verbose) {
+        printf("[INSTANCE DUMP@0x%zx] id = 0x%" PRIx64 ", class = 0x%x, value = [", startPos, id, cls);
+    }
+    if (CountFitsInRemaining(num, m_dataRef.idSize)) {
+        for (size_t i = 0; i < num; i++) {
+            ID field = ReadId();
+            if (verbose) {
+                printf("0x%" PRIx64 "%s", field, i < num - 1 ? ", " : "");
+            }
+            if (field != 0) {
+                m_analyzer.m_edgePairs.emplace_back(idx, m_analyzer.GetOrCreateIndex(field));
+            }
+        }
+    }
+    if (verbose) {
+        printf("]\n");
+    }
+}
+
+void HeapSinkParserV2::ParseHeapDumpObjectArrayDump(bool verbose, ObjectCategory category)
+{
+    size_t startPos = m_curPos;
+    ID id = ReadId();
+    u4 num = ReadAndSwap<u4>();
+    u4 cls = ReadAndSwap<u4>();
+
+    uint32_t idx = m_analyzer.GetOrCreateIndex(id);
+    m_analyzer.m_objKind[idx] |= HeapAnalyzer::kKindArray;
+    m_analyzer.m_arrClsIds[idx] = cls;
+    m_analyzer.m_arrayLens[idx] = num;
+    m_analyzer.m_elemTypes[idx] = static_cast<uint8_t>(BasicType::OBJECT);
+    m_analyzer.m_categories[idx] = static_cast<uint8_t>(
+        category == ObjectCategory::INSTANCE_OBJECT ? ObjectCategory::OBJECT_ARRAY : category);
+
+    if (verbose) {
+        printf("[OBJECT ARRAY DUMP@0x%zx] id = 0x%" PRIx64 ", class = 0x%x, elements = [", startPos, id, cls);
+    }
+    if (CountFitsInRemaining(num, m_dataRef.idSize)) {
+        for (size_t i = 0; i < num; i++) {
+            ID element = ReadId();
+            if (verbose) {
+                printf("0x%" PRIx64 "%s", element, i < num - 1 ? ", " : "");
+            }
+            if (element != 0) {
+                m_analyzer.m_edgePairs.emplace_back(idx, m_analyzer.GetOrCreateIndex(element));
+            }
+        }
+    }
+    if (verbose) {
+        printf("]\n");
+    }
+}
+
+void HeapSinkParserV2::ParseHeapDumpStructArrayDump(bool verbose, ObjectCategory category)
+{
+    size_t startPos = m_curPos;
+    ID id = ReadId();
+    m_dataRef.componentNums[id] = ReadAndSwap<u4>();
+    u4 num = ReadAndSwap<u4>();
+    u4 cls = ReadAndSwap<u4>();
+
+    uint32_t idx = m_analyzer.GetOrCreateIndex(id);
+    m_analyzer.m_objKind[idx] |= HeapAnalyzer::kKindArray;
+    m_analyzer.m_arrClsIds[idx] = cls;
+    m_analyzer.m_arrayLens[idx] = num;
+    m_analyzer.m_elemTypes[idx] = static_cast<uint8_t>(BasicType::OBJECT);
+    m_analyzer.m_categories[idx] = static_cast<uint8_t>(
+        category == ObjectCategory::INSTANCE_OBJECT ? ObjectCategory::STRUCT_ARRAY : category);
+
+    if (verbose) {
+        printf("[STRUCT ARRAY DUMP@0x%zx] id = 0x%" PRIx64 ", class = 0x%x, elements = [", startPos, id, cls);
+    }
+    if (CountFitsInRemaining(num, m_dataRef.idSize)) {
+        for (size_t i = 0; i < num; i++) {
+            ID element = ReadId();
+            if (verbose) {
+                printf("0x%" PRIx64 "%s", element, i < num - 1 ? ", " : "");
+            }
+            if (element != 0) {
+                m_analyzer.m_edgePairs.emplace_back(idx, m_analyzer.GetOrCreateIndex(element));
+            }
+        }
+    }
+    if (verbose) {
+        printf("]\n");
+    }
+}
+
+void HeapSinkParserV1::ParseHeapDumpInstanceDump(bool verbose, ObjectCategory category)
+{
+    size_t startPos = m_curPos;
+    u8 id = ReadAndSwap<u8>();
+    u8 cls = ReadAndSwap<u8>();
+    u4 num = ReadAndSwap<u4>();
+    if (!CountFitsInRemaining(num, sizeof(u8))) {
+        return;
+    }
+    uint32_t idx = m_analyzer.GetOrCreateIndex(id);
+    m_analyzer.m_objKind[idx] |= HeapAnalyzer::kKindInstance;
+    m_analyzer.m_clsIds[idx] = cls;
+    m_analyzer.m_categories[idx] = static_cast<uint8_t>(category);
+
+    if (verbose) {
+        printf("[INSTANCE DUMP@0x%zx] id = 0x%" PRIx64 ", class = 0x%" PRIx64 ", value = [", startPos, id, cls);
+    }
+    for (size_t i = 0; i < num; i++) {
+        ID field = ReadAndSwap<u8>();
+        if (verbose) {
+            printf("0x%" PRIx64 "%s", field, i < num - 1 ? ", " : "");
+        }
+        if (field != 0) {
+            m_analyzer.m_edgePairs.emplace_back(idx, m_analyzer.GetOrCreateIndex(field));
+        }
+    }
+    if (verbose) {
+        printf("]\n");
+    }
+}
+
+void HeapSinkParserV1::ParseHeapDumpObjectArrayDump(bool verbose, ObjectCategory category)
+{
+    size_t startPos = m_curPos;
+    u8 id = ReadAndSwap<u8>();
+    u4 num = ReadAndSwap<u4>();
+    u8 cls = ReadAndSwap<u8>();
+
+    uint32_t idx = m_analyzer.GetOrCreateIndex(id);
+    m_analyzer.m_objKind[idx] |= HeapAnalyzer::kKindArray;
+    m_analyzer.m_arrClsIds[idx] = cls;
+    m_analyzer.m_arrayLens[idx] = num;
+    m_analyzer.m_elemTypes[idx] = static_cast<uint8_t>(BasicType::OBJECT);
+    m_analyzer.m_categories[idx] = static_cast<uint8_t>(
+        category == ObjectCategory::INSTANCE_OBJECT ? ObjectCategory::OBJECT_ARRAY : category);
+
+    if (verbose) {
+        printf("[OBJECT ARRAY DUMP@0x%zx] id = 0x%" PRIx64 ", class = 0x%" PRIx64 ", elements = [", startPos, id, cls);
+    }
+    if (CountFitsInRemaining(num, sizeof(u8))) {
+        for (size_t i = 0; i < num; i++) {
+            ID element = ReadAndSwap<u8>();
+            if (verbose) {
+                printf("0x%" PRIx64 "%s", element, i < num - 1 ? ", " : "");
+            }
+            if (element != 0) {
+                m_analyzer.m_edgePairs.emplace_back(idx, m_analyzer.GetOrCreateIndex(element));
+            }
+        }
+    }
+    if (verbose) {
+        printf("]\n");
+    }
+}
+
+void HeapSinkParserV1::ParseHeapDumpStructArrayDump(bool verbose, ObjectCategory category)
+{
+    size_t startPos = m_curPos;
+    u8 id = ReadAndSwap<u8>();
+    m_dataRef.componentNums[id] = ReadAndSwap<u4>();
+    u4 num = ReadAndSwap<u4>();
+    u8 cls = ReadAndSwap<u8>();
+
+    uint32_t idx = m_analyzer.GetOrCreateIndex(id);
+    m_analyzer.m_objKind[idx] |= HeapAnalyzer::kKindArray;
+    m_analyzer.m_arrClsIds[idx] = cls;
+    m_analyzer.m_arrayLens[idx] = num;
+    m_analyzer.m_elemTypes[idx] = static_cast<uint8_t>(BasicType::OBJECT);
+    m_analyzer.m_categories[idx] = static_cast<uint8_t>(
+        category == ObjectCategory::INSTANCE_OBJECT ? ObjectCategory::STRUCT_ARRAY : category);
+
+    if (verbose) {
+        printf("[STRUCT ARRAY DUMP@0x%zx] id = 0x%" PRIx64 ", class = 0x%" PRIx64 ", elements = [", startPos, id, cls);
+    }
+    if (CountFitsInRemaining(num, sizeof(u8))) {
+        for (size_t i = 0; i < num; i++) {
+            ID element = ReadAndSwap<u8>();
+            if (verbose) {
+                printf("0x%" PRIx64 "%s", element, i < num - 1 ? ", " : "");
+            }
+            if (element != 0) {
+                m_analyzer.m_edgePairs.emplace_back(idx, m_analyzer.GetOrCreateIndex(element));
+            }
+        }
+    }
+    if (verbose) {
+        printf("]\n");
+    }
 }
 
 static void PrintPhaseBreakdown(uint64_t totalMs)
@@ -101,9 +375,19 @@ bool HeapAnalyzer::SetData(const std::string &file)
 bool HeapAnalyzer::Analyze(bool verbose)
 {
     auto t0 = std::chrono::steady_clock::now();
+    if (!m_dumpReport) {
+        m_emptyNameId = InternName("");
+        m_hprof.SetParserFactory([this](HprofData& data, bool isV2) {
+            if (isV2) {
+                return std::unique_ptr<HprofParserBase>(std::make_unique<HeapSinkParserV2>(data, *this));
+            }
+            return std::unique_ptr<HprofParserBase>(std::make_unique<HeapSinkParserV1>(data, *this));
+        });
+    }
     if (!m_hprof.Parse(m_data, verbose)) {
         return false;
     }
+    std::string().swap(m_data);
     auto t1 = std::chrono::steady_clock::now();
     if (!m_dumpReport) {
         AnalyzeObject();
@@ -112,6 +396,10 @@ bool HeapAnalyzer::Analyze(bool verbose)
     if (!m_dumpReport) {
         AnalyzeThread();
         FilterPlaceholderObjects();
+        std::vector<uint32_t>().swap(m_indexVals);
+        m_indexMask = 0;
+        m_indexCount = 0;
+        std::unordered_map<std::string, uint32_t>().swap(m_nameIntern);
     }
     auto t3 = std::chrono::steady_clock::now();
 
@@ -122,9 +410,23 @@ bool HeapAnalyzer::Analyze(bool verbose)
     LOG_INFO("[perf] AnalyzeObject: {} ms", analyzeObjMs);
     LOG_INFO("[perf] AnalyzeThread: {} ms", analyzeThreadMs);
     AddPhase("Hprof::Parse", parseMs);
-    // AnalyzeObject breakdown is added by its internal sub-phases (AnalyzeInstance + AnalyzeArray + ...)
+    // AnalyzeObject breakdown is added by its internal sub-phases (ResolveInstances + ResolveArrays + ...)
     AddPhase("AnalyzeThread", analyzeThreadMs);
     return true;
+}
+
+void HeapAnalyzer::ReleaseParseTables()
+{
+    m_hprof.ReleaseHeapTables();
+    std::vector<uint64_t>().swap(m_clsIds);
+    std::vector<uint64_t>().swap(m_arrClsIds);
+    std::vector<uint8_t>().swap(m_elemTypes);
+}
+
+void HeapAnalyzer::ReleaseSnapshotMetadata()
+{
+    std::vector<uint8_t>().swap(m_objKind);
+    std::vector<uint32_t>().swap(m_arrayLens);
 }
 
 void HeapAnalyzer::ShowThread()
@@ -144,10 +446,10 @@ void HeapAnalyzer::ShowThread()
             }
             for (auto local : frame.locals) {
                 std::stringstream ss;
-                ss << local->name << " @ 0x" << std::hex << local->id;
+                ss << m_names[local.nameId] << " @ 0x" << std::hex << local.id;
                 printf("    <local> %-64s  %13llu  %13llu\n", ss.str().c_str(),
-                    static_cast<unsigned long long>(local->size),
-                    static_cast<unsigned long long>(local->retainedSize));
+                    static_cast<unsigned long long>(local.size),
+                    static_cast<unsigned long long>(local.retainedSize));
             }
         }
     }
@@ -166,29 +468,37 @@ void HeapAnalyzer::ShowObject()
         uint64_t size = 0;
         uint64_t retainedSize = 0;
     };
-    auto selfRefChecker = [&](std::shared_ptr<Object> obj) {
-        auto tmp = obj;
-        std::unordered_set<std::shared_ptr<Object>> memo;
-        while ((tmp->inRef.size() == 1) && (memo.find(tmp) == memo.end())) {
-            memo.emplace(tmp);
-            tmp = GetObject(*tmp->inRef.begin());
-            if (tmp->name == obj->name) {
+    const size_t n = m_ids.size();
+    std::vector<uint32_t> stamp(n, 0);
+    uint32_t curStamp = 0;
+    auto selfRefChecker = [&](uint32_t i) {
+        curStamp++;
+        uint32_t cur = i;
+        while ((m_inOffsets[cur + 1] - m_inOffsets[cur] == 1) && (stamp[cur] != curStamp)) {
+            stamp[cur] = curStamp;
+            cur = m_inEdges[m_inOffsets[cur]];
+            if (m_nameIds[cur] == m_nameIds[i]) {
                 return true;
             }
         }
 
         return false;
     };
-    std::map<std::string, ObjectInfo> objInfos;
-    for (auto obj : m_objects) {
-        objInfos[obj->name].count++;
-        objInfos[obj->name].size += obj->size;
-        if (!selfRefChecker(obj) || (objInfos[obj->name].retainedSize == 0)) {
-            objInfos[obj->name].retainedSize += obj->retainedSize;
+    std::vector<ObjectInfo> objInfos(m_names.size());
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t nid = m_nameIds[i];
+        objInfos[nid].count++;
+        objInfos[nid].size += m_sizes[i];
+        if (!selfRefChecker(i) || (objInfos[nid].retainedSize == 0)) {
+            objInfos[nid].retainedSize += m_retainedSizes[i];
         }
     }
 
-    std::vector<std::pair<std::string, ObjectInfo>> sortedObjInfos(objInfos.begin(), objInfos.end());
+    std::vector<std::pair<std::string, ObjectInfo>> sortedObjInfos;
+    sortedObjInfos.reserve(m_names.size());
+    for (uint32_t nid = 0; nid < m_names.size(); ++nid) {
+        sortedObjInfos.emplace_back(m_names[nid], objInfos[nid]);
+    }
     auto comp = [](const std::pair<std::string, ObjectInfo> &a, const std::pair<std::string, ObjectInfo> &b) {
         return a.second.retainedSize == b.second.retainedSize ?
             a.second.size == b.second.size ? a.first < b.first : a.second.size > b.second.size : a.second.retainedSize > b.second.retainedSize;
@@ -235,9 +545,10 @@ void HeapAnalyzer::ShowReference(const std::string &objNameList, int maxDepth, b
 
     if (!objNames.empty()) {
         std::unordered_set<std::string> matchedNames;
-        for (auto obj : m_objects) {
-            if (objNames.count(obj->name) != 0) {
-                matchedNames.insert(obj->name);
+        for (uint32_t i = 0; i < m_ids.size(); ++i) {
+            const std::string &name = m_names[m_nameIds[i]];
+            if (objNames.count(name) != 0) {
+                matchedNames.insert(name);
             }
         }
         for (const auto& name : objNames) {
@@ -255,47 +566,47 @@ void HeapAnalyzer::ShowReference(const std::string &objNameList, int maxDepth, b
     printf("Object Type                                                       Shallow Heap   Retained Heap\n");
     printf("================================================================  =============  =============\n");
 
-    using ObjSP = std::shared_ptr<Object>;
-    std::function<void(ObjSP, int, std::unordered_set<ObjSP> &)> showOneRef =
-    [&](ObjSP obj, int depth, std::unordered_set<ObjSP> &memo) {
-        if (obj->name.empty()) {
+    std::vector<uint8_t> marked(m_ids.size(), 0);
+    std::function<void(uint32_t, int)> showOneRef =
+    [&](uint32_t i, int depth) {
+        if (m_nameIds[i] == m_emptyNameId) {
             /* not in heap, skip */
             return;
         }
 
         std::stringstream ss;
-        ss << obj->name << " @ 0x" << std::hex << obj->id;
-        if (locals.find(obj->id) != locals.end()) {
+        ss << m_names[m_nameIds[i]] << " @ 0x" << std::hex << m_ids[i];
+        if (locals.find(m_ids[i]) != locals.end()) {
             ss << " [ROOT LOCAL]";
-        } else if (globals.find(obj->id) != globals.end()) {
+        } else if (globals.find(m_ids[i]) != globals.end()) {
             ss << " [ROOT GLOBAL]";
-        } else if (unknown.find(obj->id) != unknown.end()) {
+        } else if (unknown.find(m_ids[i]) != unknown.end()) {
             ss << " [ROOT UNKNOWN]";
         }
         /* Reserve 64 characters for the object type name, indent by 2 spaces each depth. */
         printf("%*s%-*s  %13llu  %13llu\n", depth * 2, "", 64 - depth * 2, ss.str().c_str(),
-            (unsigned long long)obj->size, (unsigned long long)obj->retainedSize);
+            (unsigned long long)m_sizes[i], (unsigned long long)m_retainedSizes[i]);
 
-        auto ref = incoming ? obj->inRef : obj->outRef;
-        if (!ref.empty() && ((depth >= maxDepth) || (memo.find(obj) != memo.end()))) {
+        const std::vector<uint32_t> &edges = incoming ? m_inEdges : m_outEdges;
+        const std::vector<uint32_t> &offsets = incoming ? m_inOffsets : m_outOffsets;
+        uint32_t degree = offsets[i + 1] - offsets[i];
+        if (degree != 0 && ((depth >= maxDepth) || (marked[i] != 0))) {
             /* The maximum depth is exceeded, or cyclic reference is found, omitted, and indent by 2 spaces. */
             printf("%*s...\n", (depth + 1) * 2, "");
             return;
         }
 
-        memo.emplace(obj);
-        std::set<Hprof::ID> ordered_ref(ref.begin(), ref.end());
-        for (auto r : ordered_ref) {
-            auto m = memo;
-            showOneRef(GetObject(r), depth + 1, m);
+        marked[i] = 1;
+        for (uint32_t k = offsets[i]; k < offsets[i + 1]; ++k) {
+            showOneRef(edges[k], depth + 1);
         }
+        marked[i] = 0;
     };
 
-    for (auto obj : m_objects) {
+    for (uint32_t i = 0; i < m_ids.size(); ++i) {
         /* An empty objNames indicates that all names needs to be displayed. */
-        if ((objNames.count(obj->name) != 0) || objNames.empty()) {
-            std::unordered_set<ObjSP> memo;
-            showOneRef(obj, 0, memo);
+        if ((objNames.count(m_names[m_nameIds[i]]) != 0) || objNames.empty()) {
+            showOneRef(i, 0);
         }
     }
 
@@ -308,117 +619,58 @@ void HeapAnalyzer::ShowReference(const std::string &objNameList, int maxDepth, b
 
 void HeapAnalyzer::FilterPlaceholderObjects()
 {
-    std::unordered_set<Hprof::ID> removedIds;
-    m_objects.erase(
-        std::remove_if(m_objects.begin(), m_objects.end(),
-            [&](const std::shared_ptr<Object>& obj) {
-                if (obj->name.empty()) {
-                    removedIds.insert(obj->id);
-                    objects_cache.erase(obj->id);
-                    return true;
-                }
-                return false;
-            }),
-        m_objects.end());
-
-    for (auto& obj : m_objects) {
-        for (auto it = obj->outRef.begin();it != obj->outRef.end();) {
-            if (removedIds.count(*it)) {
-                it = obj->outRef.erase(it);
-            } else {
-                ++it;
-            }
-        }
-        for (auto it = obj->inRef.begin();it != obj->inRef.end();) {
-            if (removedIds.count(*it)) {
-                it = obj->inRef.erase(it);
-            } else {
-                ++it;
-            }
+    std::vector<uint32_t> newPos(m_ids.size(), kNoIndex);
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < newPos.size(); ++i) {
+        if (m_nameIds[i] != m_emptyNameId) {
+            newPos[i] = next++;
         }
     }
+    CompactObjects(newPos);
 }
 
 void HeapAnalyzer::AnalyzeObject()
 {
     auto t0 = std::chrono::steady_clock::now();
-    AnalyzeInstance();
+    ResolveInstances();
     auto t1 = std::chrono::steady_clock::now();
-    AnalyzeArray();
+    ResolveArrays();
     auto t2 = std::chrono::steady_clock::now();
 
-    if (!m_dumpReport) {
-        /*
-         * Traverses all objects. If the retained size of the current object has changed and the current object
-         * is referenced by only one object, we need to apply the change to the retained size of that object.
-         */
-        for (auto obj : m_objects) {
-            auto inc = obj->size;
-            obj->retainedSize += inc;
+    if (!m_deferHeapTablesRelease) {
+        ReleaseParseTables();
+    } else {
+        std::vector<uint64_t>().swap(m_clsIds);
+        std::vector<uint64_t>().swap(m_arrClsIds);
+        std::vector<uint8_t>().swap(m_elemTypes);
+    }
+    auto t2r = std::chrono::steady_clock::now();
 
-            auto guard = obj;
-            std::unordered_set<std::shared_ptr<Object>> memo;
-            while (guard->inRef.size() == 1) {
-                memo.emplace(guard);
-                guard = GetObject(*guard->inRef.begin());
-                if (memo.find(guard) != memo.end()) {
-                    /* Cyclic reference found. */
-                    break;
-                }
-            }
-
-            while ((obj->inRef.size() == 1) && (obj != guard)) {
-                obj = GetObject(*obj->inRef.begin());
-                obj->retainedSize += inc;
-            }
-        }
+    if (!m_skipRetainedPropagation) {
+        PropagateRetainedSizes();
+    } else {
+        m_retainedSizes.assign(m_ids.size(), 0);
     }
     auto t3 = std::chrono::steady_clock::now();
 
+    SortObjects();
     auto t4 = std::chrono::steady_clock::now();
-    if (!m_dumpReport) {
-        /* Sorts objects by integer nameId for speed (local mapping, no persistent state). */
-        std::unordered_map<std::string, uint32_t> nameIds;
-        for (const auto& obj : m_objects) {
-            nameIds.emplace(obj->name, 0);
-        }
-        std::vector<std::pair<std::string, uint32_t>> nameList(nameIds.begin(), nameIds.end());
-        std::sort(nameList.begin(), nameList.end(), [](const auto& a, const auto& b) {
-            return a.first < b.first;
-        });
-        for (uint32_t i = 0; i < nameList.size(); ++i) {
-            nameIds[nameList[i].first] = i;
-        }
 
-        std::vector<std::pair<uint32_t, std::shared_ptr<Object>>> sorted;
-        sorted.reserve(m_objects.size());
-        for (const auto& obj : m_objects) {
-            sorted.emplace_back(nameIds[obj->name], obj);
-        }
-        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-            return a.first == b.first ? a.second->id < b.second->id : a.first < b.first;
-        });
-        m_objects.clear();
-        for (const auto& p : sorted) {
-            m_objects.push_back(p.second);
-        }
-        t4 = std::chrono::steady_clock::now();
-    }
-
-    auto analyzeInstMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-    auto analyzeArrMs = std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
-    auto retainedSizeMs = std::chrono::duration_cast<std::chrono::milliseconds>(t3 - t2).count();
+    auto resolveInstMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+    auto resolveArrMs = std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
+    auto releaseMs = std::chrono::duration_cast<std::chrono::milliseconds>(t2r - t2).count();
+    auto retainedSizeMs = std::chrono::duration_cast<std::chrono::milliseconds>(t3 - t2r).count();
     auto sortMs = std::chrono::duration_cast<std::chrono::milliseconds>(t4 - t3).count();
-    LOG_INFO("[perf]   AnalyzeInstance: {} ms", analyzeInstMs);
-    LOG_INFO("[perf]   AnalyzeArray: {} ms", analyzeArrMs);
+    LOG_INFO("[perf]   ResolveInstances: {} ms", resolveInstMs);
+    LOG_INFO("[perf]   ResolveArrays: {} ms", resolveArrMs);
+    LOG_INFO("[perf]   ReleaseParseTables: {} ms", releaseMs);
     LOG_INFO("[perf]   RetainedSize propagation: {} ms", retainedSizeMs);
     LOG_INFO("[perf]   Sort objects: {} ms", sortMs);
-    AddPhase("AnalyzeInstance", analyzeInstMs);
-    AddPhase("AnalyzeArray", analyzeArrMs);
-    if (!m_dumpReport) {
-        AddPhase("RetainedSize propagation", retainedSizeMs);
-        AddPhase("Sort objects", sortMs);
-    }
+    AddPhase("ResolveInstances", resolveInstMs);
+    AddPhase("ResolveArrays", resolveArrMs);
+    AddPhase("ReleaseParseTables", releaseMs);
+    AddPhase("RetainedSize propagation", retainedSizeMs);
+    AddPhase("Sort objects", sortMs);
 }
 
 // std.core:func => std.core::func
@@ -440,79 +692,58 @@ static const std::unordered_map<Hprof::BasicType, std::string> kPrimitiveArrayNa
     { Hprof::BasicType::LONG,    "RawArray<DWord>[]" }
 };
 
-void HeapAnalyzer::AnalyzeInstance()
+void HeapAnalyzer::ResolveInstances()
 {
     const auto& strings = m_hprof.GetStrings();
     const auto& classes = m_hprof.GetClasses();
-    const auto& categories = m_hprof.GetObjectCategories();
-    for (auto inst : m_hprof.GetInstances()) {
-        auto obj = GetObject(inst.first);
-        auto cls = classes.at(inst.second.cls);
-        obj->id = inst.first;
-        obj->name = ReplaceTypeName(GetStringSafe(strings, cls.name));
-        obj->size = Align(cls.size);
-        auto it = categories.find(inst.first);
-        if (it != categories.end()) {
-            obj->category = static_cast<uint8_t>(it->second);
+    const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    for (uint32_t idx = 0; idx < n; ++idx) {
+        if ((m_objKind[idx] & kKindInstance) == 0) {
+            continue;
         }
-        for (auto id : inst.second.fields) {
-            if (id == 0) {
-                continue;
-            }
-
-            if (!obj->outRef.emplace(id).second) {
-                continue;
-            }
-            auto ref = GetObject(id);
-            ref->inRef.emplace(obj->id);
-        }
+        auto cls = classes.at(m_clsIds[idx]);
+        m_nameIds[idx] = InternName(ReplaceTypeName(GetStringSafe(strings, cls.name)));
+        uint64_t size = Align(cls.size);
+        m_sizes[idx] = size;
     }
 }
 
-void HeapAnalyzer::AnalyzeArray()
+void HeapAnalyzer::ResolveArrays()
 {
     const auto& strings = m_hprof.GetStrings();
     const auto& classes = m_hprof.GetClasses();
     const auto& componentNums = m_hprof.GetComponentNums();
-    const auto& categories = m_hprof.GetObjectCategories();
-    for (auto arr : m_hprof.GetArrays()) {
-        auto obj = GetObject(arr.first);
-        obj->id = arr.first;
-        obj->size = arr.second.GetFixedSize();
-        auto it = categories.find(arr.first);
-        if (it != categories.end()) {
-            obj->category = static_cast<uint8_t>(it->second);
+    const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    for (uint32_t idx = 0; idx < n; ++idx) {
+        if ((m_objKind[idx] & kKindArray) == 0) {
+            continue;
         }
-
-        if (arr.second.type != Hprof::BasicType::OBJECT) {
-            auto nameIt = kPrimitiveArrayNames.find(arr.second.type);
+        Hprof::BasicType type = static_cast<Hprof::BasicType>(m_elemTypes[idx]);
+        uint64_t size = Hprof::Array{}.GetFixedSize();
+        if (type != Hprof::BasicType::OBJECT) {
+            auto nameIt = kPrimitiveArrayNames.find(type);
             if (nameIt != kPrimitiveArrayNames.end()) {
-                obj->name = nameIt->second;
+                m_nameIds[idx] = InternName(nameIt->second);
             }
-            obj->size += Align(uint64_t(arr.second.type == Hprof::BasicType::BOOLEAN ? 1 :
-                arr.second.type == Hprof::BasicType::SHORT ? 2 :
-                arr.second.type == Hprof::BasicType::INT ? 4 :
-                arr.second.type == Hprof::BasicType::LONG ? 8 : 0) * arr.second.num);
+            // 2, 4 and 8 are the element widths in bytes for SHORT, INT and LONG respectively.
+            size += Align(uint64_t(type == Hprof::BasicType::BOOLEAN ? 1 :
+                type == Hprof::BasicType::SHORT ? 2 :
+                type == Hprof::BasicType::INT ? 4 :
+                type == Hprof::BasicType::LONG ? 8 : 0) * m_arrayLens[idx]);
+            m_sizes[idx] = size;
             continue;
         }
 
-        auto cls = classes.at(arr.second.cls);
-        obj->name = ReplaceTypeName(GetStringSafe(strings, cls.name));
-        obj->size += cls.size != 0 ?
-            Align(uint64_t(cls.size) * (componentNums.find(obj->id) != componentNums.end() ?
-                componentNums.at(obj->id)
-                : arr.second.num))
-            : sizeof(Hprof::ID) * arr.second.num;
-        for (auto element : arr.second.elements) {
-            if (element == 0) {
-                continue;
-            }
-
-            obj->outRef.emplace(element);
-            auto ref = GetObject(element);
-            ref->inRef.emplace(obj->id);
-        }
+        auto cls = classes.at(m_arrClsIds[idx]);
+        m_nameIds[idx] = InternName(ReplaceTypeName(GetStringSafe(strings, cls.name)));
+        size += cls.size != 0 ?
+            Align(uint64_t(cls.size) * (componentNums.find(m_ids[idx]) != componentNums.end() ?
+                componentNums.at(m_ids[idx])
+                : m_arrayLens[idx]))
+            : sizeof(Hprof::ID) * m_arrayLens[idx];
+        m_sizes[idx] = size;
     }
+    BuildEdges();
 }
 
 void HeapAnalyzer::AnalyzeThread()
@@ -545,7 +776,7 @@ void HeapAnalyzer::AnalyzeThread()
 
         auto frame = local.second.frame;
         if (frame < threads[thread].frames.size()) {
-            threads[thread].frames[frame].locals.push_back(GetObject(local.first));
+            threads[thread].frames[frame].locals.push_back(ResolveLocal(local.first));
         }
     }
 
@@ -557,16 +788,332 @@ void HeapAnalyzer::AnalyzeThread()
     std::sort(m_threads.begin(), m_threads.end(), [](const Thread &a, const Thread &b) { return a.name < b.name; });
 }
 
-std::shared_ptr<HeapAnalyzer::Object> HeapAnalyzer::GetObject(Hprof::ID id)
+uint32_t HeapAnalyzer::InternName(const std::string& name)
 {
-    auto obj = objects_cache[id];
-    if (obj) {
-        return obj;
+    auto it = m_nameIntern.find(name);
+    if (it != m_nameIntern.end()) {
+        return it->second;
+    }
+    uint32_t nameId = static_cast<uint32_t>(m_names.size());
+    m_names.emplace_back(name);
+    m_nameIntern.emplace(name, nameId);
+    return nameId;
+}
+
+void HeapAnalyzer::RehashIndexTable()
+{
+    std::vector<uint32_t> oldVals(std::move(m_indexVals));
+    // 2 doubles the capacity on rehash; 16 is the minimum power-of-two slot count.
+    size_t cap = oldVals.size() * 2;
+    if (cap < 16) {
+        cap = 16;
+    }
+    m_indexVals.assign(cap, kNoIndex);
+    m_indexMask = cap - 1;
+    for (size_t i = 0; i < oldVals.size(); ++i) {
+        if (oldVals[i] == kNoIndex) {
+            continue;
+        }
+        // 32 discards the low half of the product before masking the slot index.
+        size_t pos = static_cast<size_t>((m_ids[oldVals[i]] * 0x9E3779B97F4A7C15ULL) >> 32) & m_indexMask;
+        while (m_indexVals[pos] != kNoIndex) {
+            pos = (pos + 1) & m_indexMask;
+        }
+        m_indexVals[pos] = oldVals[i];
+    }
+}
+
+uint32_t HeapAnalyzer::GetOrCreateIndex(Hprof::ID id)
+{
+    // 10 is the load-factor denominator and 7 is its numerator: rehash at 70% occupancy.
+    if ((m_indexCount + 1) * 10 >= (m_indexMask + 1) * 7) {
+        RehashIndexTable();
+    }
+    size_t pos = static_cast<size_t>((id * 0x9E3779B97F4A7C15ULL) >> 32) & m_indexMask;
+    while (m_indexVals[pos] != kNoIndex) {
+        if (m_ids[m_indexVals[pos]] == id) {
+            return m_indexVals[pos];
+        }
+        pos = (pos + 1) & m_indexMask;
+    }
+    uint32_t idx = static_cast<uint32_t>(m_ids.size());
+    m_ids.emplace_back(id);
+    m_nameIds.emplace_back(m_emptyNameId);
+    m_sizes.emplace_back(0);
+    m_categories.emplace_back(0);
+    m_objKind.emplace_back(0);
+    m_clsIds.emplace_back(0);
+    m_arrClsIds.emplace_back(0);
+    m_arrayLens.emplace_back(0);
+    m_elemTypes.emplace_back(0);
+    m_indexVals[pos] = idx;
+    ++m_indexCount;
+    return idx;
+}
+
+uint32_t HeapAnalyzer::FindIndex(Hprof::ID id) const
+{
+    if (m_indexMask == 0) {
+        return kNoIndex;
+    }
+    size_t pos = static_cast<size_t>((id * 0x9E3779B97F4A7C15ULL) >> 32) & m_indexMask;
+    while (m_indexVals[pos] != kNoIndex) {
+        if (m_ids[m_indexVals[pos]] == id) {
+            return m_indexVals[pos];
+        }
+        pos = (pos + 1) & m_indexMask;
+    }
+    return kNoIndex;
+}
+
+HeapAnalyzer::LocalRef HeapAnalyzer::ResolveLocal(Hprof::ID id)
+{
+    uint32_t idx = FindIndex(id);
+    if (idx == kNoIndex) {
+        return LocalRef{id, m_emptyNameId, 0, 0};
+    }
+    return LocalRef{id, m_nameIds[idx], m_sizes[idx], m_retainedSizes[idx]};
+}
+
+void HeapAnalyzer::BuildEdges()
+{
+    std::sort(m_edgePairs.begin(), m_edgePairs.end());
+    m_edgePairs.erase(std::unique(m_edgePairs.begin(), m_edgePairs.end()), m_edgePairs.end());
+
+    const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    m_outOffsets.assign(n + 1, 0);
+    for (const auto& p : m_edgePairs) {
+        ++m_outOffsets[p.first + 1];
+    }
+    for (uint32_t v = 0; v < n; ++v) {
+        m_outOffsets[v + 1] += m_outOffsets[v];
+    }
+    m_outEdges.assign(m_edgePairs.size(), 0);
+    std::vector<uint32_t> cursors(m_outOffsets.begin(), m_outOffsets.end() - 1);
+    for (const auto& p : m_edgePairs) {
+        m_outEdges[cursors[p.first]++] = p.second;
     }
 
-    objects_cache[id] = obj = std::make_shared<Object>(id);
-    m_objects.push_back(obj);
-    return obj;
+    m_inOffsets.assign(n + 1, 0);
+    for (const auto& p : m_edgePairs) {
+        ++m_inOffsets[p.second + 1];
+    }
+    for (uint32_t v = 0; v < n; ++v) {
+        m_inOffsets[v + 1] += m_inOffsets[v];
+    }
+    m_inEdges.assign(m_edgePairs.size(), 0);
+    cursors.assign(m_inOffsets.begin(), m_inOffsets.end() - 1);
+    for (const auto& p : m_edgePairs) {
+        m_inEdges[cursors[p.second]++] = p.first;
+    }
+
+    for (uint32_t i = 0; i < n; ++i) {
+        std::sort(m_outEdges.begin() + m_outOffsets[i], m_outEdges.begin() + m_outOffsets[i + 1],
+            [&](uint32_t a, uint32_t b) { return m_ids[a] < m_ids[b]; });
+        std::sort(m_inEdges.begin() + m_inOffsets[i], m_inEdges.begin() + m_inOffsets[i + 1],
+            [&](uint32_t a, uint32_t b) { return m_ids[a] < m_ids[b]; });
+    }
+
+    m_edgePairs.clear();
+    m_edgePairs.shrink_to_fit();
+}
+
+void HeapAnalyzer::PropagateRetainedSizes()
+{
+    const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    std::vector<uint32_t> parent(n, kNoIndex);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (m_inOffsets[i + 1] - m_inOffsets[i] == 1) {
+            parent[i] = m_inEdges[m_inOffsets[i]];
+        }
+    }
+
+    // State values: 0 is unvisited, 1 is on the current path, and 2 is fully processed.
+    std::vector<uint8_t> state(n, 0);
+    std::vector<uint32_t> path;
+    for (uint32_t s = 0; s < n; ++s) {
+        if (state[s] != 0) {
+            continue;
+        }
+        path.clear();
+        uint32_t v = s;
+        while (v != kNoIndex && state[v] == 0) {
+            state[v] = 1;
+            path.push_back(v);
+            v = parent[v];
+        }
+        if (v != kNoIndex && state[v] == 1) {
+            size_t pos = 0;
+            while (path[pos] != v) {
+                ++pos;
+            }
+            for (size_t k = pos; k < path.size(); ++k) {
+                parent[path[k]] = kNoIndex;
+            }
+        }
+        for (uint32_t u : path) {
+            state[u] = 2;
+        }
+    }
+
+    std::vector<uint64_t> sum(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        sum[i] = m_sizes[i];
+    }
+    std::vector<uint32_t> pending(n, 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (parent[i] != kNoIndex) {
+            ++pending[parent[i]];
+        }
+    }
+    std::vector<uint32_t> stack;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (pending[i] == 0) {
+            stack.push_back(i);
+        }
+    }
+    while (!stack.empty()) {
+        uint32_t u = stack.back();
+        stack.pop_back();
+        uint32_t p = parent[u];
+        if (p == kNoIndex) {
+            continue;
+        }
+        sum[p] += sum[u];
+        if (--pending[p] == 0) {
+            stack.push_back(p);
+        }
+    }
+    m_retainedSizes = std::move(sum);
+}
+
+void HeapAnalyzer::SortObjects()
+{
+    const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    const uint32_t nameCount = static_cast<uint32_t>(m_names.size());
+    std::vector<uint32_t> nameOrder(nameCount);
+    std::iota(nameOrder.begin(), nameOrder.end(), 0);
+    std::sort(nameOrder.begin(), nameOrder.end(), [&](uint32_t a, uint32_t b) {
+        return m_names[a] < m_names[b];
+    });
+    m_nameRanks.assign(nameCount, 0);
+    for (uint32_t r = 0; r < nameCount; ++r) {
+        m_nameRanks[nameOrder[r]] = r;
+    }
+
+    std::vector<uint32_t> objOrder(n);
+    std::iota(objOrder.begin(), objOrder.end(), 0);
+    std::sort(objOrder.begin(), objOrder.end(), [&](uint32_t a, uint32_t b) {
+        uint32_t ra = m_nameRanks[m_nameIds[a]];
+        uint32_t rb = m_nameRanks[m_nameIds[b]];
+        return ra == rb ? m_ids[a] < m_ids[b] : ra < rb;
+    });
+    std::vector<uint32_t> newPos(n, kNoIndex);
+    for (uint32_t pos = 0; pos < n; ++pos) {
+        newPos[objOrder[pos]] = pos;
+    }
+    CompactObjects(newPos);
+}
+
+void HeapAnalyzer::CompactObjects(const std::vector<uint32_t>& newPos)
+{
+    const uint32_t oldN = static_cast<uint32_t>(m_ids.size());
+    uint32_t newN = 0;
+    for (uint32_t i = 0; i < oldN; ++i) {
+        if (newPos[i] != kNoIndex && newPos[i] >= newN) {
+            newN = newPos[i] + 1;
+        }
+    }
+
+    std::vector<uint64_t> newIds(newN);
+    std::vector<uint32_t> newNameIds(newN);
+    std::vector<uint64_t> newSizes(newN);
+    std::vector<uint64_t> newRetainedSizes(newN);
+    std::vector<uint8_t> newCategories(newN);
+    std::vector<uint8_t> newObjKind(m_objKind.empty() ? 0 : newN);
+    std::vector<uint32_t> newArrayLens(m_arrayLens.empty() ? 0 : newN);
+    for (uint32_t i = 0; i < oldN; ++i) {
+        if (newPos[i] == kNoIndex) {
+            continue;
+        }
+        newIds[newPos[i]] = m_ids[i];
+        newNameIds[newPos[i]] = m_nameIds[i];
+        newSizes[newPos[i]] = m_sizes[i];
+        newRetainedSizes[newPos[i]] = m_retainedSizes[i];
+        newCategories[newPos[i]] = m_categories[i];
+        if (!newObjKind.empty()) {
+            newObjKind[newPos[i]] = m_objKind[i];
+            newArrayLens[newPos[i]] = m_arrayLens[i];
+        }
+    }
+
+    std::vector<uint32_t> newOutOffsets(newN + 1, 0);
+    std::vector<uint32_t> newInOffsets(newN + 1, 0);
+    for (uint32_t i = 0; i < oldN; ++i) {
+        if (newPos[i] == kNoIndex) {
+            continue;
+        }
+        uint32_t outDegree = 0;
+        for (uint32_t k = m_outOffsets[i]; k < m_outOffsets[i + 1]; ++k) {
+            if (newPos[m_outEdges[k]] != kNoIndex) {
+                ++outDegree;
+            }
+        }
+        uint32_t inDegree = 0;
+        for (uint32_t k = m_inOffsets[i]; k < m_inOffsets[i + 1]; ++k) {
+            if (newPos[m_inEdges[k]] != kNoIndex) {
+                ++inDegree;
+            }
+        }
+        newOutOffsets[newPos[i] + 1] = outDegree;
+        newInOffsets[newPos[i] + 1] = inDegree;
+    }
+    for (uint32_t v = 0; v < newN; ++v) {
+        newOutOffsets[v + 1] += newOutOffsets[v];
+        newInOffsets[v + 1] += newInOffsets[v];
+    }
+    std::vector<uint32_t> newOutEdges(newOutOffsets[newN], 0);
+    std::vector<uint32_t> newInEdges(newInOffsets[newN], 0);
+    std::vector<uint32_t> outCursors(newOutOffsets.begin(), newOutOffsets.end() - 1);
+    std::vector<uint32_t> inCursors(newInOffsets.begin(), newInOffsets.end() - 1);
+    for (uint32_t i = 0; i < oldN; ++i) {
+        if (newPos[i] == kNoIndex) {
+            continue;
+        }
+        uint32_t p = newPos[i];
+        for (uint32_t k = m_outOffsets[i]; k < m_outOffsets[i + 1]; ++k) {
+            uint32_t np = newPos[m_outEdges[k]];
+            if (np == kNoIndex) {
+                continue;
+            }
+            newOutEdges[outCursors[p]++] = np;
+        }
+        for (uint32_t k = m_inOffsets[i]; k < m_inOffsets[i + 1]; ++k) {
+            uint32_t np = newPos[m_inEdges[k]];
+            if (np == kNoIndex) {
+                continue;
+            }
+            newInEdges[inCursors[p]++] = np;
+        }
+    }
+
+    m_ids = std::move(newIds);
+    m_nameIds = std::move(newNameIds);
+    m_sizes = std::move(newSizes);
+    m_retainedSizes = std::move(newRetainedSizes);
+    m_categories = std::move(newCategories);
+    m_objKind = std::move(newObjKind);
+    m_arrayLens = std::move(newArrayLens);
+    m_outOffsets = std::move(newOutOffsets);
+    m_inOffsets = std::move(newInOffsets);
+    m_outEdges = std::move(newOutEdges);
+    m_inEdges = std::move(newInEdges);
+
+    for (size_t slot = 0; slot < m_indexVals.size(); ++slot) {
+        if (m_indexVals[slot] != kNoIndex) {
+            m_indexVals[slot] = newPos[m_indexVals[slot]];
+        }
+    }
 }
 
 static uint64_t GetRawHeapNameIndex(
@@ -590,12 +1137,13 @@ static void GetRawHeapNodeType(
     const std::unordered_map<Hprof::ID, Hprof::Local>& locals,
     const std::unordered_set<Hprof::ID>& globals,
     const std::unordered_set<Hprof::ID>& unknown,
-    const std::unordered_map<Hprof::ID, Hprof::Array>& arrays)
+    const std::vector<uint8_t>& objKind,
+    const std::vector<uint32_t>& arrayLens,
+    uint32_t idx)
 {
-    if (arrays.find(node.id) != arrays.end()) {
+    if (idx < objKind.size() && (objKind[idx] & HeapAnalyzer::kKindArray) != 0) {
         node.type = RawHeapSnapshot::NodeType::ARRAY;
-        auto arr = arrays.at(node.id);
-        node.arrayLen = arr.num;
+        node.arrayLen = arrayLens[idx];
     } else {
         node.type = RawHeapSnapshot::NodeType::OBJECT;
     }
@@ -625,30 +1173,26 @@ RawHeapSnapshot HeapAnalyzer::GetRawHeapSnapshot()
     const auto& locals = m_hprof.GetLocalsRoots();
     const auto& globals = m_hprof.GetGlobalsRoots();
     const auto& unknown = m_hprof.GetUnknownRoots();
-    const auto& arrays = m_hprof.GetArrays();
 
     RawHeapSnapshot data = {};
-    for (auto obj : m_objects) {
+    const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    for (uint32_t i = 0; i < n; ++i) {
         RawHeapSnapshot::Node node = {};
-        node.id = obj->id;
-        GetRawHeapNodeType(node, locals, globals, unknown, arrays);
-        node.isPinned = (obj->category == static_cast<uint8_t>(ObjectCategory::PINNED_OBJECT));
-        node.selfSize = obj->size;
-        node.edgeCount = obj->outRef.size();
-        node.nameIndex = GetRawHeapNameIndex(data, obj->name, nameIndexs);
-        nodeIndexs.emplace(obj->id, data.nodes.size());
+        node.id = m_ids[i];
+        GetRawHeapNodeType(node, locals, globals, unknown, m_objKind, m_arrayLens, i);
+        node.isPinned = (m_categories[i] == static_cast<uint8_t>(ObjectCategory::PINNED_OBJECT));
+        node.selfSize = static_cast<uint32_t>(m_sizes[i]);
+        node.edgeCount = m_outOffsets[i + 1] - m_outOffsets[i];
+        node.nameIndex = GetRawHeapNameIndex(data, m_names[m_nameIds[i]], nameIndexs);
+        nodeIndexs.emplace(m_ids[i], data.nodes.size());
         node.nodeIndex = data.nodes.size();
         data.nodes.emplace_back(node);
     }
 
-    for (auto obj : m_objects) {
-        for (auto refId : obj->outRef) {
-            auto refNode = GetObject(refId);
-            if (nodeIndexs.find(refNode->id) == nodeIndexs.end()) {
-                continue;
-            }
+    for (uint32_t i = 0; i < n; ++i) {
+        for (uint32_t k = m_outOffsets[i]; k < m_outOffsets[i + 1]; ++k) {
             RawHeapSnapshot::Edge edge = {};
-            edge.toNode = nodeIndexs.at(refNode->id);
+            edge.toNode = m_outEdges[k];
             data.edges.emplace_back(edge);
         }
     }
@@ -666,12 +1210,12 @@ RawHeapSnapshot HeapAnalyzer::GetRawHeapSnapshot()
             rawfr.funcName = GetRawHeapNameIndex(data, fr.name, nameIndexs);
             rawfr.fileName = GetRawHeapNameIndex(data, fr.fileName, nameIndexs);
             rawfr.line = fr.line;
-            for (auto obj : fr.locals) {
-                if (nodeIndexs.find(obj->id) == nodeIndexs.end()) {
+            for (auto local : fr.locals) {
+                auto it = nodeIndexs.find(local.id);
+                if (it == nodeIndexs.end()) {
                     continue;
                 }
-                auto nodeIndex = nodeIndexs.at(obj->id);
-                rawfr.locals.emplace_back(nodeIndex);
+                rawfr.locals.emplace_back(it->second);
             }
             rawth.frames.emplace_back(rawfr);
         }
@@ -1171,6 +1715,8 @@ bool HeapAnalyzer::StartReportServer(int port)
         AddPhase("Build SnapshotInfo", buildSnapshotMs);
         AddPhase("BuildDominanceNodes", buildDomMs);
         AddPhase("Build stringTable", buildStringMs);
+
+        ReleaseParseTables();
     }
 
     auto t_after_build = std::chrono::steady_clock::now();
