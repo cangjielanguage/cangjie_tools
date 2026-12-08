@@ -253,6 +253,7 @@ private:
     std::vector<uint32_t> m_indexVals;
     size_t m_indexMask = 0;
     size_t m_indexCount = 0;
+    bool m_analyzed = false;
     std::unordered_map<std::string, uint32_t> m_nameIntern;
 };
 
