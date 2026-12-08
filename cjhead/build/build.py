@@ -147,7 +147,7 @@ def build_cangjie():
     return True
 
 
-def build_cjhead():
+def build_cjhead(werror=True):
     print("🏗️ Starting to build cjhead...")
     if os.path.exists(BUILD_DIR):
         print(f"🗑️ Removing old build directory: {BUILD_DIR}")
@@ -155,7 +155,8 @@ def build_cjhead():
     os.makedirs(BUILD_DIR, exist_ok=True)
 
     os.chdir(BUILD_DIR)
-    run_command(["cmake", ".."], check=True)
+    cmake_options = [] if werror else ["-DCJHEAD_ENABLE_WERROR=OFF"]
+    run_command(["cmake", ".."] + cmake_options, check=True)
     run_command(["make", "-j32"], check=True)
 
     bin_path = os.path.join(BUILD_DIR, "bin", "cjhead")
@@ -175,6 +176,8 @@ def recreate_dir(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--kernel-path", default="", help="Path to copy kernel files into Cangjie directory (optional)")
+    parser.add_argument("-W", dest="werror", action="store_false",
+                        help="build without -Wall -Wextra, for compilers reporting more warnings than the pinned clang")
     args = parser.parse_args()
 
     if args.kernel_path:
@@ -200,7 +203,7 @@ def main():
         ensure_cangjie_installed()
 
     build_cangjie()
-    build_cjhead()
+    build_cjhead(args.werror)
     print("\n✅ All done!")
 
 

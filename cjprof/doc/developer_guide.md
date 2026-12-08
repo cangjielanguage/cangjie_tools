@@ -96,6 +96,8 @@ The `python3 build.py build` command supports additional parameter configuration
 python3 build.py build -h
 ```
 
+`-W` builds without `-Werror`, to prevent warnings reported by newer clang versions from failing the build. This warning option is enabled by default.
+
 ## API and Configuration Description
 
 `cjprof` provides the following main commands for project building and configuration management.

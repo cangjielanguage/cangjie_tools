@@ -85,11 +85,16 @@ if (NOT CMAKE_BUILD_TYPE MATCHES Debug)
 endif ()
 
 add_compile_options(${CXX_SYSTEM_INCLUDE_CONFIGURATION_FLAG})
+option(CJFMT_ENABLE_WERROR "Enable -Wall -Wextra warnings" ON)
 if (NOT MSVC)
+    if (CJFMT_ENABLE_WERROR)
+        add_compile_options(
+                $<$<CONFIG:Release>:-Wall>
+                $<$<CONFIG:Release>:-Wextra>
+        )
+    endif ()
     add_compile_options(
             $<$<CONFIG:Release>:-fno-common>
-            $<$<CONFIG:Release>:-Wall>
-            $<$<CONFIG:Release>:-Wextra>
             $<$<CONFIG:Release>:-Wfloat-equal>
     )
 endif ()

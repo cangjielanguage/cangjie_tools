@@ -195,6 +195,7 @@ def generate_cmake_defs(args):
         return [
             "-DCMAKE_BUILD_TYPE=" + build_type,
             "-DUSE_CXX17_FEATURES=" + "ON",
+            "-DCJPROF_ENABLE_WERROR=" + bool_to_opt(args.werror),
         ] + coverage_defs + test_defs + [arg for arg in args.cmake_args if arg != "--"]
 
     if IS_WINDOWS:
@@ -202,10 +203,12 @@ def generate_cmake_defs(args):
             "-DCMAKE_BUILD_TYPE=" + build_type,
             "-DSTRIP_LIB_PREFIX=" + "ON",
             "-DUSE_CXX17_FEATURES=" + "ON",
+            "-DCJPROF_ENABLE_WERROR=" + bool_to_opt(args.werror),
         ] + coverage_defs + test_defs + [arg for arg in args.cmake_args if arg != "--"]
 
     return [
         "-DCMAKE_BUILD_TYPE=" + build_type,
+        "-DCJPROF_ENABLE_WERROR=" + bool_to_opt(args.werror),
     ] + coverage_defs + test_defs + [arg for arg in args.cmake_args if arg != "--"]
 
 
@@ -388,6 +391,9 @@ def main():
         "--skip-jni",
         action="store_true",
         help="skip JNI/Java bridge build")
+    parser_build.add_argument(
+        "-W", dest="werror", action="store_false",
+        help="build without -Werror, for compilers reporting more warnings than the pinned clang")
     parser_build.add_argument(
         "--build-test",
         action="store_true",

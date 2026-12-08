@@ -6,7 +6,10 @@
 
 option(USE_CXX17_FEATURES "use C++17 features" OFF)
 
-add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Werror>)
+option(CJPROF_ENABLE_WERROR "Treat compiler warnings as errors (-Werror)" ON)
+if(CJPROF_ENABLE_WERROR)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Werror>)
+endif()
 
 add_subdirectory(Data)
 add_subdirectory(Analyzer)

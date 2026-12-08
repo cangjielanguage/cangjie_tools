@@ -137,6 +137,8 @@ mkdir output && cd output && cmake .. && make
 python build/build.py
 ```
 
+其中 `-W` 用于构建时不加 `-Wall` 和 `-Wextra`，以避免高版本 clang 产生的告警导致构建不通过；默认会加这两个告警选项。
+
 完成一键构建，其中构建的配置文件位于 config/config.ini
 
 配置文件的内容如下
