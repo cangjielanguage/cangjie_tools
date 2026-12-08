@@ -374,6 +374,11 @@ bool HeapAnalyzer::SetData(const std::string &file)
 
 bool HeapAnalyzer::Analyze(bool verbose)
 {
+    if (m_analyzed) {
+        fprintf(stderr, "error: HeapAnalyzer cannot analyze a second snapshot.\n");
+        return false;
+    }
+    m_analyzed = true;
     auto t0 = std::chrono::steady_clock::now();
     if (!m_dumpReport) {
         m_emptyNameId = InternName("");
@@ -490,7 +495,7 @@ void HeapAnalyzer::ShowObject()
         objInfos[nid].count++;
         objInfos[nid].size += m_sizes[i];
         if (!selfRefChecker(i) || (objInfos[nid].retainedSize == 0)) {
-            objInfos[nid].retainedSize += m_retainedSizes[i];
+            objInfos[nid].retainedSize += m_retainedSizes.empty() ? 0 : m_retainedSizes[i];
         }
     }
 
@@ -585,7 +590,8 @@ void HeapAnalyzer::ShowReference(const std::string &objNameList, int maxDepth, b
         }
         /* Reserve 64 characters for the object type name, indent by 2 spaces each depth. */
         printf("%*s%-*s  %13llu  %13llu\n", depth * 2, "", 64 - depth * 2, ss.str().c_str(),
-            (unsigned long long)m_sizes[i], (unsigned long long)m_retainedSizes[i]);
+            (unsigned long long)m_sizes[i],
+            (unsigned long long)(m_retainedSizes.empty() ? 0 : m_retainedSizes[i]));
 
         const std::vector<uint32_t> &edges = incoming ? m_inEdges : m_outEdges;
         const std::vector<uint32_t> &offsets = incoming ? m_inOffsets : m_outOffsets;
@@ -626,6 +632,9 @@ void HeapAnalyzer::FilterPlaceholderObjects()
             newPos[i] = next++;
         }
     }
+    if (next == static_cast<uint32_t>(newPos.size())) {
+        return;
+    }
     CompactObjects(newPos);
 }
 
@@ -648,8 +657,6 @@ void HeapAnalyzer::AnalyzeObject()
 
     if (!m_skipRetainedPropagation) {
         PropagateRetainedSizes();
-    } else {
-        m_retainedSizes.assign(m_ids.size(), 0);
     }
     auto t3 = std::chrono::steady_clock::now();
 
@@ -872,7 +879,8 @@ HeapAnalyzer::LocalRef HeapAnalyzer::ResolveLocal(Hprof::ID id)
     if (idx == kNoIndex) {
         return LocalRef{id, m_emptyNameId, 0, 0};
     }
-    return LocalRef{id, m_nameIds[idx], m_sizes[idx], m_retainedSizes[idx]};
+    uint64_t retainedSize = m_retainedSizes.empty() ? 0 : m_retainedSizes[idx];
+    return LocalRef{id, m_nameIds[idx], m_sizes[idx], retainedSize};
 }
 
 void HeapAnalyzer::BuildEdges()
@@ -1028,7 +1036,7 @@ void HeapAnalyzer::CompactObjects(const std::vector<uint32_t>& newPos)
     std::vector<uint64_t> newIds(newN);
     std::vector<uint32_t> newNameIds(newN);
     std::vector<uint64_t> newSizes(newN);
-    std::vector<uint64_t> newRetainedSizes(newN);
+    std::vector<uint64_t> newRetainedSizes(m_retainedSizes.empty() ? 0 : newN);
     std::vector<uint8_t> newCategories(newN);
     std::vector<uint8_t> newObjKind(m_objKind.empty() ? 0 : newN);
     std::vector<uint32_t> newArrayLens(m_arrayLens.empty() ? 0 : newN);
@@ -1039,7 +1047,9 @@ void HeapAnalyzer::CompactObjects(const std::vector<uint32_t>& newPos)
         newIds[newPos[i]] = m_ids[i];
         newNameIds[newPos[i]] = m_nameIds[i];
         newSizes[newPos[i]] = m_sizes[i];
-        newRetainedSizes[newPos[i]] = m_retainedSizes[i];
+        if (!newRetainedSizes.empty()) {
+            newRetainedSizes[newPos[i]] = m_retainedSizes[i];
+        }
         newCategories[newPos[i]] = m_categories[i];
         if (!newObjKind.empty()) {
             newObjKind[newPos[i]] = m_objKind[i];

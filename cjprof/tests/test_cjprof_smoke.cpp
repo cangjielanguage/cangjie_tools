@@ -65,6 +65,14 @@ TEST(CjprofSmoke, DefaultAnalysisPreservesArrayMetadata) {
     analyzer.ReleaseSnapshotMetadata();
 }
 
+TEST(CjprofSmoke, HeapAnalyzerRejectsSecondSnapshot) {
+    HeapAnalyzer analyzer;
+    ASSERT_TRUE(analyzer.SetData(ResolveDataFile("heap.data")));
+    ASSERT_TRUE(analyzer.Analyze(false));
+    ASSERT_TRUE(analyzer.SetData(ResolveDataFile("heap_multi_ref.data")));
+    EXPECT_FALSE(analyzer.Analyze(false));
+}
+
 // Parse a single heap snapshot and confirm the snapshot is registered.
 TEST(CjprofSmoke, ParseSingleHeapSnapshot) {
     std::string heap = ResolveDataFile("heap.data");
