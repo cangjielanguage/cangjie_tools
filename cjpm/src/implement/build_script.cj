@@ -180,7 +180,17 @@ func getDepPath(modulePath: String, depName: String, depInfo: DepInfo): Option<S
     } else {
         return if (let Some((path, commit, _)) <- downloadGitDep(depName, depInfo)) {
             depInfo.commitId = commit
-            getCanonicalPath(path)
+            let manifest = loadModuleFile(path) ?? return None
+            if (manifest.isWorkSpaceConfig) {
+                let member = searchModuleFromWorkspace(manifest, depName, path)
+                if (member.isEmpty()) {
+                    eprintln("Error: the member module '${depName}' does not exist in the workspace of '${path}'")
+                    return None
+                }
+                member
+            } else {
+                getCanonicalPath(path)
+            }
         } else {
             eprintln("Error: failed to retrieve git dependency ${depName}")
             Option.None
