@@ -188,52 +188,85 @@ DominanceTreeResult ComputeDominanceTree(
 
 class RawHeapSnapshotData {
 public:
-    struct InsNode {
-        uint64_t id;
-        uint32_t distance;                  // shortest distance to root node
-        uint32_t shallowSize;
-        uint32_t retainedSize;
-        uint32_t nameIndex;                 // index in rhs.strings
-        uint32_t nodeIndex;                 // index in insNodes
-        std::vector<uint32_t> children;     // child index in insNodes
-        std::vector<uint32_t> references;   // parent index in insNodes
-        bool isRoot;
-        bool isPinned = false;
-    };
-    struct ConNode {
-        uint64_t id;
-        uint32_t distance;                  // shortest distance in the child node distances
-        uint32_t shallowSize;
-        uint32_t retainedSize;
-        uint32_t nameIndex;                 // index in rhs.strings
-        std::vector<uint32_t> children;     // child index in insNodes
-    };
+    static constexpr uint32_t kNoIndex = 0xFFFFFFFFu;
+
     RawHeapSnapshot rhs;
-    std::vector<InsNode> insNodes;
-    std::vector<ConNode> conNodes;
-    std::unordered_map<uint64_t, uint64_t> insNodeIdToIndex; // id -> index
-    uint32_t totalSize;
-    uint32_t totalInstanceCount;
+    std::vector<uint64_t> insIds;
+    std::vector<uint32_t> insDistances;
+    std::vector<uint32_t> insShallowSizes;
+    std::vector<uint32_t> insRetainedSizes;
+    std::vector<uint32_t> insNameIdxs;
+    std::vector<uint16_t> insTypes;
+    std::vector<uint16_t> insRootTypes;
+    std::vector<uint32_t> insArrayLens;
+    std::vector<uint8_t> insIsRoot;
+    std::vector<uint8_t> insIsPinned;
+    std::vector<uint32_t> childOffsets;
+    std::vector<uint32_t> childEdges;
+    std::vector<uint32_t> refOffsets;
+    std::vector<uint32_t> refEdges;
+    std::vector<uint64_t> conIds;
+    std::vector<uint32_t> conDistances;
+    std::vector<uint32_t> conShallowSizes;
+    std::vector<uint32_t> conRetainedSizes;
+    std::vector<uint32_t> conNameIdxs;
+    std::vector<uint32_t> conChildOffsets;
+    std::vector<uint32_t> conChildEdges;
+    std::vector<uint32_t> idIndexSlots;
+    size_t idIndexMask = 0;
+    uint32_t totalSize = 0;
+    uint32_t totalInstanceCount = 0;
+
+    uint32_t FindInsIndex(uint64_t id) const
+    {
+        if (idIndexMask == 0) {
+            return kNoIndex;
+        }
+        size_t pos = static_cast<size_t>((id * 0x9E3779B97F4A7C15ULL) >> 32) & idIndexMask;
+        while (idIndexSlots[pos] != kNoIndex) {
+            if (insIds[idIndexSlots[pos]] == id) {
+                return idIndexSlots[pos];
+            }
+            pos = (pos + 1) & idIndexMask;
+        }
+        return kNoIndex;
+    }
+
+    void BuildIdIndex()
+    {
+        size_t n = insIds.size();
+        size_t cap = 16;
+        // Keep the load factor at most 7/10 (70%) to limit linear-probing collisions.
+        // Reserve room for n + 1 entries; cross-multiplication avoids floating-point division.
+        while (cap * 7 < (n + 1) * 10) {
+            cap <<= 1;
+        }
+        idIndexSlots.assign(cap, kNoIndex);
+        idIndexMask = cap - 1;
+        for (size_t i = 0; i < n; ++i) {
+            size_t pos = static_cast<size_t>((insIds[i] * 0x9E3779B97F4A7C15ULL) >> 32) & idIndexMask;
+            while (idIndexSlots[pos] != kNoIndex) {
+                if (insIds[idIndexSlots[pos]] == insIds[i]) {
+                    break;
+                }
+                pos = (pos + 1) & idIndexMask;
+            }
+            if (idIndexSlots[pos] == kNoIndex) {
+                idIndexSlots[pos] = static_cast<uint32_t>(i);
+            }
+        }
+    }
 
     void CalculateRetainedSize()
     {
-        size_t n = insNodes.size();
-
-        std::vector<std::vector<size_t>> preds(n);
-        std::vector<std::vector<size_t>> succs(n);
-
-        for (size_t i = 0; i < n; ++i) {
-            for (uint32_t childIdx : insNodes[i].children) {
-                if (childIdx >= 0 && childIdx < n) {
-                    succs[i].push_back(childIdx);
-                    preds[childIdx].push_back(i);
-                }
-            }
+        const size_t n = insIds.size();
+        if (n == 0) {
+            return;
         }
 
         std::vector<size_t> gcRoots;
         for (size_t i = 0; i < n; ++i) {
-            if (preds[i].empty() || insNodes[i].isRoot || insNodes[i].isPinned) {
+            if (refOffsets[i] == refOffsets[i + 1] || insIsRoot[i] != 0 || insIsPinned[i] != 0) {
                 gcRoots.push_back(i);
             }
         }
@@ -242,53 +275,121 @@ public:
             return;
         }
 
-        auto result = ComputeDominanceTree(n, succs, preds, gcRoots);
-        const auto& dom = result.dom;
-        const auto& domTree = result.domTree;
-
-        for (size_t v = 1; v <= n; ++v) {
-            if (dom[v] == 0) {
-                computeRetainedSize(v, insNodes, domTree);
+        const size_t totalNodes = n + 1;
+        std::vector<uint8_t> visited(totalNodes, 0);
+        std::vector<size_t> postOrder;
+        postOrder.reserve(totalNodes);
+        std::vector<std::pair<uint32_t, uint32_t>> stack;
+        visited[0] = 1;
+        stack.emplace_back(0u, 0u);
+        while (!stack.empty()) {
+            uint32_t v = stack.back().first;
+            size_t cnt = (v == 0) ? gcRoots.size()
+                : static_cast<size_t>(childOffsets[v] - childOffsets[v - 1]);
+            if (stack.back().second < cnt) {
+                size_t k = stack.back().second;
+                ++stack.back().second;
+                size_t succ = (v == 0) ? (gcRoots[k] + 1)
+                    : (static_cast<size_t>(childEdges[childOffsets[v - 1] + k]) + 1);
+                if (succ < totalNodes && !visited[succ]) {
+                    visited[succ] = 1;
+                    stack.emplace_back(static_cast<uint32_t>(succ), 0u);
+                }
+            } else {
+                postOrder.push_back(v);
+                stack.pop_back();
             }
         }
 
-        for (size_t i = 0; i < conNodes.size(); ++i) {
+        const size_t poSize = postOrder.size();
+        const size_t noEntry = poSize;
+        const size_t entryPO = poSize - 1;
+        std::vector<size_t> index2PO(totalNodes, noEntry);
+        for (size_t i = 0; i < poSize; ++i) {
+            index2PO[postOrder[i]] = i;
+        }
+
+        std::vector<size_t> idom(poSize, noEntry);
+        idom[entryPO] = entryPO;
+        std::vector<uint8_t> affected(poSize, 0);
+        for (size_t r : gcRoots) {
+            size_t po = index2PO[r + 1];
+            if (po != noEntry) {
+                affected[po] = 1;
+            }
+        }
+        std::vector<uint8_t> isGCRoot(totalNodes, 0);
+        for (size_t r : gcRoots) {
+            isGCRoot[r + 1] = 1;
+        }
+
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (size_t po = entryPO; po-- > 0;) {
+                if (!affected[po]) {
+                    continue;
+                }
+                affected[po] = false;
+                if (idom[po] == entryPO) {
+                    continue;
+                }
+                uint32_t v = postOrder[po];
+                size_t u = v - 1;
+                auto newDom = noEntry;
+                for (size_t k = refOffsets[u]; k < refOffsets[u + 1]; ++k) {
+                    size_t ppo = index2PO[static_cast<size_t>(refEdges[k]) + 1];
+                    if (ppo == noEntry) {
+                        continue;
+                    }
+                    if (tryUpdateNewDom(idom, noEntry, entryPO, ppo, newDom)) {
+                        break;
+                    }
+                }
+                if (isGCRoot[v] != 0) {
+                    tryUpdateNewDom(idom, noEntry, entryPO, entryPO, newDom);
+                }
+                if (newDom != noEntry && idom[po] != newDom) {
+                    idom[po] = newDom;
+                    changed = true;
+                    for (size_t k2 = childOffsets[u]; k2 < childOffsets[u + 1]; ++k2) {
+                        size_t spo = index2PO[static_cast<size_t>(childEdges[k2]) + 1];
+                        if (spo != noEntry) {
+                            affected[spo] = 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        for (size_t po = 0; po < poSize; ++po) {
+            if (po == entryPO) {
+                continue;
+            }
+            uint32_t v = postOrder[po];
+            size_t u = v - 1;
+            insRetainedSizes[u] += insShallowSizes[u];
+            if (idom[po] != entryPO) {
+                uint32_t parent = static_cast<uint32_t>(postOrder[idom[po]]);
+                if (parent != 0) {
+                    insRetainedSizes[parent - 1] += insRetainedSizes[u];
+                }
+            }
+        }
+
+        for (size_t ci = 0; ci < conIds.size(); ++ci) {
             uint32_t totalShallowSize = 0;
             uint32_t totalRetainedSize = 0;
 
-            for (uint32_t child : conNodes[i].children) {
-                totalShallowSize += insNodes[child].shallowSize;
-                totalRetainedSize += insNodes[child].retainedSize;
+            for (size_t k = conChildOffsets[ci]; k < conChildOffsets[ci + 1]; ++k) {
+                uint32_t child = conChildEdges[k];
+                totalShallowSize += insShallowSizes[child];
+                totalRetainedSize += insRetainedSizes[child];
             }
 
-            conNodes[i].shallowSize = totalShallowSize;
-            conNodes[i].retainedSize = totalRetainedSize;
+            conShallowSizes[ci] = totalShallowSize;
+            conRetainedSizes[ci] = totalRetainedSize;
         }
-    }
-
-    static void dfs(size_t node,
-                    const std::vector<std::vector<size_t>>& graph,
-                    std::vector<size_t>& visited,
-                    std::vector<size_t>& reversePostOrder) {
-        visited[node] = 1;
-        for (size_t succ : graph[node]) {
-            if (!visited[succ]) {
-                dfs(succ, graph, visited, reversePostOrder);
-            }
-        }
-        reversePostOrder.push_back(node);
-    }
-
-    static uint32_t computeRetainedSize(size_t node,
-                                        std::vector<InsNode>& nodes,
-                                        const std::vector<std::vector<size_t>>& domTree) {
-        size_t originalIdx = node - 1;
-        uint32_t size = nodes[originalIdx].shallowSize;
-        for (size_t child : domTree[node]) {
-            size += computeRetainedSize(child, nodes, domTree);
-        }
-        nodes[originalIdx].retainedSize = size;
-        return size;
     }
 
     // DFS Recursively Searches for All Paths (index List)
@@ -303,12 +404,11 @@ public:
         visitedNodes.insert(currNodeIdx);
         currentPath.push_back(currNodeIdx);
 
-        const auto& currNode = this->insNodes[currNodeIdx];
-        if (currNode.isRoot) {
+        if (insIsRoot[currNodeIdx] != 0) {
             allPaths.push_back(currentPath);
         }
-        for (uint32_t parentIdx : currNode.references) {
-            DfsFindAllPaths(parentIdx, currentPath, visitedNodes, allPaths);
+        for (size_t k = refOffsets[currNodeIdx]; k < refOffsets[currNodeIdx + 1]; ++k) {
+            DfsFindAllPaths(refEdges[k], currentPath, visitedNodes, allPaths);
         }
 
         currentPath.pop_back();
@@ -327,37 +427,37 @@ public:
 
     void CalculateDistance()
     {
+        const size_t n = insIds.size();
         std::queue<uint32_t> bfsQueue;
-        for (auto& insNode : this->insNodes) {
-            insNode.distance = 0;
-            if (insNode.isRoot) {
-                insNode.distance = 1;
-                bfsQueue.push(insNode.nodeIndex);
+        for (size_t i = 0; i < n; ++i) {
+            insDistances[i] = 0;
+            if (insIsRoot[i] != 0) {
+                insDistances[i] = 1;
+                bfsQueue.push(static_cast<uint32_t>(i));
             }
         }
 
         while (!bfsQueue.empty()) {
             uint32_t currIdx = bfsQueue.front();
             bfsQueue.pop();
-            auto& currNode = this->insNodes[currIdx];
-            for (uint32_t childIdx : currNode.children) {
-                auto& childNode = this->insNodes[childIdx];
-                if (childNode.distance == 0) {
-                    childNode.distance = currNode.distance + 1;
+            for (size_t k = childOffsets[currIdx]; k < childOffsets[currIdx + 1]; ++k) {
+                uint32_t childIdx = childEdges[k];
+                if (insDistances[childIdx] == 0) {
+                    insDistances[childIdx] = insDistances[currIdx] + 1;
                     bfsQueue.push(childIdx);
                 }
             }
         }
 
-        for (auto& conNode : this->conNodes) {
-            for (auto child : conNode.children) {
-                auto& inNode = this->insNodes[child];
-                if (conNode.distance == 0) {
-                    conNode.distance = inNode.distance;
+        for (size_t ci = 0; ci < conIds.size(); ++ci) {
+            for (size_t k = conChildOffsets[ci]; k < conChildOffsets[ci + 1]; ++k) {
+                uint32_t child = conChildEdges[k];
+                if (conDistances[ci] == 0) {
+                    conDistances[ci] = insDistances[child];
                     continue;
                 }
-                if (inNode.distance < conNode.distance) {
-                    conNode.distance = inNode.distance;
+                if (insDistances[child] < conDistances[ci]) {
+                    conDistances[ci] = insDistances[child];
                 }
             }
         }
@@ -367,88 +467,144 @@ public:
     {
         auto& rhs = this->rhs;
         this->totalInstanceCount = rhs.nodeCount;
+        const size_t n = rhs.nodes.size();
 
-        // name index in strings, node index in nodes of RawHeapSnapshot.
-        std::unordered_map<uint32_t, std::vector<uint32_t>> nodeIndexsMap;
-        // node index in nodes, node reference index in nodes of RawHeapSnapshot.
-        std::unordered_map<uint32_t, std::vector<uint32_t>> nodeRefIndexsMap;
+        std::unordered_map<uint32_t, uint32_t> nameOrderMap;
 
-        uint32_t nodeIndex = 0;
-        uint32_t edgeIndex = 0;
-        for (auto& node : rhs.nodes) {
-            nodeIndexsMap[node.nameIndex].emplace_back(node.nodeIndex);
-            RawHeapSnapshotData::InsNode insNode = {};
-            insNode.nodeIndex = nodeIndex;
-            insNode.id = node.id;
-            insNode.nameIndex = node.nameIndex;
-            insNode.shallowSize = node.selfSize;
-            insNode.isRoot = node.IsRoot();
-            insNode.isPinned = node.isPinned;
+        insIds.resize(n);
+        insShallowSizes.resize(n);
+        insRetainedSizes.assign(n, 0);
+        insNameIdxs.resize(n);
+        insTypes.resize(n);
+        insRootTypes.resize(n);
+        insArrayLens.resize(n);
+        insIsRoot.resize(n);
+        insIsPinned.resize(n);
+        insDistances.assign(n, 0);
+        childOffsets.assign(n + 1, 0);
+        refOffsets.assign(n + 1, 0);
+        childEdges.reserve(rhs.edges.size());
+
+        size_t edgeIndex = 0;
+        for (size_t nodeIdx = 0; nodeIdx < n; ++nodeIdx) {
+            const auto& node = rhs.nodes[nodeIdx];
+            ++nameOrderMap[node.nameIndex];
+            insIds[nodeIdx] = node.id;
+            insNameIdxs[nodeIdx] = node.nameIndex;
+            insShallowSizes[nodeIdx] = node.selfSize;
+            insTypes[nodeIdx] = node.type;
+            insRootTypes[nodeIdx] = node.rootType;
+            insArrayLens[nodeIdx] = node.arrayLen;
+            insIsRoot[nodeIdx] = node.IsRoot() ? 1 : 0;
+            insIsPinned[nodeIdx] = node.isPinned ? 1 : 0;
+            uint32_t validChildren = 0;
             for (uint32_t i = 0; i < node.edgeCount; i++) {
                 if (edgeIndex + i >= rhs.edges.size()) break;
                 auto toNodeIndex = rhs.edges[edgeIndex + i].toNode;
-                if (toNodeIndex >= rhs.nodes.size()) {
+                if (toNodeIndex >= n) {
                     continue;
                 }
-                insNode.children.emplace_back(toNodeIndex);
-                nodeRefIndexsMap[toNodeIndex].emplace_back(node.nodeIndex);
+                ++validChildren;
+                ++refOffsets[toNodeIndex + 1];
             }
+            childOffsets[nodeIdx + 1] = validChildren;
             edgeIndex += node.edgeCount;
             if (this->totalSize >= UINT32_MAX - node.selfSize) {
                 this->totalSize = UINT32_MAX;
             } else {
                 this->totalSize += node.selfSize;
             }
-            this->insNodes.emplace_back(insNode);
-            this->insNodeIdToIndex.emplace(insNode.id, nodeIndex);
-            nodeIndex++;
         }
 
-        for (auto& [index, refIndexs]: nodeRefIndexsMap) {
-            this->insNodes[index].references = refIndexs;
+        for (size_t v = 0; v < n; ++v) {
+            childOffsets[v + 1] += childOffsets[v];
+        }
+        for (size_t v = 0; v < n; ++v) {
+            refOffsets[v + 1] += refOffsets[v];
+        }
+        childEdges.resize(childOffsets[n]);
+        refEdges.resize(refOffsets[n]);
+        std::vector<uint32_t> childCursors(childOffsets.begin(), childOffsets.end() - 1);
+        std::vector<uint32_t> refCursors(refOffsets.begin(), refOffsets.end() - 1);
+
+        const size_t classCount = nameOrderMap.size();
+        conIds.resize(classCount);
+        conDistances.assign(classCount, 0);
+        conShallowSizes.assign(classCount, 0);
+        conRetainedSizes.assign(classCount, 0);
+        conNameIdxs.resize(classCount);
+        conChildOffsets.assign(classCount + 1, 0);
+        conChildEdges.resize(n);
+
+        uint32_t rank = 0;
+        for (auto& entry : nameOrderMap) {
+            conIds[rank] = std::hash<std::string>()(rhs.strings[entry.first]);
+            conNameIdxs[rank] = entry.first;
+            conChildOffsets[rank + 1] = entry.second;
+            entry.second = rank;
+            ++rank;
+        }
+        for (size_t c = 0; c < classCount; ++c) {
+            conChildOffsets[c + 1] += conChildOffsets[c];
+        }
+        std::vector<uint32_t> conCursors(conChildOffsets.begin(), conChildOffsets.end() - 1);
+
+        edgeIndex = 0;
+        for (size_t nodeIdx = 0; nodeIdx < n; ++nodeIdx) {
+            const auto& node = rhs.nodes[nodeIdx];
+            uint32_t clsRank = nameOrderMap[node.nameIndex];
+            conChildEdges[conCursors[clsRank]++] = static_cast<uint32_t>(nodeIdx);
+            for (uint32_t i = 0; i < node.edgeCount; i++) {
+                if (edgeIndex + i >= rhs.edges.size()) break;
+                auto toNodeIndex = rhs.edges[edgeIndex + i].toNode;
+                if (toNodeIndex >= n) {
+                    continue;
+                }
+                childEdges[childCursors[nodeIdx]++] = toNodeIndex;
+                refEdges[refCursors[toNodeIndex]++] = static_cast<uint32_t>(nodeIdx);
+            }
+            edgeIndex += node.edgeCount;
         }
 
-        for (auto& [nameIndex, nodeIndexs]: nodeIndexsMap) {
-            RawHeapSnapshotData::ConNode conNode = {};
-            conNode.id = std::hash<std::string>()(rhs.strings[nameIndex]);
-            conNode.nameIndex = nameIndex;
-            conNode.children = nodeIndexs;
-            this->conNodes.emplace_back(conNode);
-        }
+        BuildIdIndex();
         CalculateRetainedSize();
         CalculateDistance();
+        std::vector<RawHeapSnapshot::Node>().swap(rhs.nodes);
+        std::vector<RawHeapSnapshot::Edge>().swap(rhs.edges);
     }
 
     InstanceNode CreateInstanceNode(uint32_t index)
     {
         auto insNode = InstanceNode();
-        auto& node = this->insNodes[index];
-        insNode.className = this->rhs.strings[node.nameIndex];
-        insNode.id = node.id;
-        insNode.nodeIndex = node.nodeIndex;
-        insNode.shallowSize = node.shallowSize;
-        insNode.retainedSize = node.retainedSize;
+        insNode.className = this->rhs.strings[insNameIdxs[index]];
+        insNode.id = insIds[index];
+        insNode.nodeIndex = index;
+        insNode.shallowSize = insShallowSizes[index];
+        insNode.retainedSize = insRetainedSizes[index];
         insNode.totalSize = this->totalSize;
         insNode.shallowSizePercent = (this->totalSize > 0) ? 100.0 * insNode.shallowSize / this->totalSize : 0.0;
         insNode.retainedSizePercent = (this->totalSize > 0) ? 100.0 * insNode.retainedSize / this->totalSize : 0.0;
-        insNode.distance = node.distance;
-        insNode.type = this->rhs.nodes[index].TypeString();
-        insNode.rootType = this->rhs.nodes[index].RootString();
-        insNode.arrayLength = this->rhs.nodes[index].arrayLen;
-        insNode.childrenCount = node.children.size();
-        insNode.retainerCount = node.references.size();
+        insNode.distance = insDistances[index];
+        RawHeapSnapshot::Node typeNode = {};
+        typeNode.type = insTypes[index];
+        typeNode.rootType = insRootTypes[index];
+        insNode.type = typeNode.TypeString();
+        insNode.rootType = typeNode.RootString();
+        insNode.arrayLength = insArrayLens[index];
+        insNode.childrenCount = childOffsets[index + 1] - childOffsets[index];
+        insNode.retainerCount = refOffsets[index + 1] - refOffsets[index];
         return insNode;
     }
 
-    ConstructorNode CreateConstructorNode(ConNode& con)
+    ConstructorNode CreateConstructorNode(size_t ci)
     {
         auto conNode = ConstructorNode();
-        conNode.className = this->rhs.strings[con.nameIndex];
-        conNode.childrenCount = con.children.size();
-        conNode.id = con.id;
-        conNode.distance = con.distance;
-        conNode.shallowSize = con.shallowSize;
-        conNode.retainedSize = con.retainedSize;
+        conNode.className = this->rhs.strings[conNameIdxs[ci]];
+        conNode.childrenCount = conChildOffsets[ci + 1] - conChildOffsets[ci];
+        conNode.id = conIds[ci];
+        conNode.distance = conDistances[ci];
+        conNode.shallowSize = conShallowSizes[ci];
+        conNode.retainedSize = conRetainedSizes[ci];
         conNode.totalSize = this->totalSize;
         conNode.shallowSizePercent = (this->totalSize > 0) ? 100.0 * conNode.shallowSize / this->totalSize : 0.0;
         conNode.retainedSizePercent = (this->totalSize > 0) ? 100.0 * conNode.retainedSize / this->totalSize : 0.0;
@@ -459,8 +615,8 @@ public:
 
     std::vector<ConstructorNode> GetAllConstructorNodes() {
         std::vector<ConstructorNode> conNodes;
-        for (auto& con: this->conNodes) {
-            conNodes.emplace_back(CreateConstructorNode(con));
+        for (size_t ci = 0; ci < conIds.size(); ++ci) {
+            conNodes.emplace_back(CreateConstructorNode(ci));
         }
         return conNodes;
     }
@@ -469,21 +625,21 @@ public:
         if (pathNum < -1) {
             return {};
         }
-        auto it = insNodeIdToIndex.find(nodeId);
-        if (it == insNodeIdToIndex.end()) {
+        uint32_t idx = FindInsIndex(nodeId);
+        if (idx == kNoIndex) {
             return {};
         }
-        auto pathList = GetAllPathsToRoot(it->second);
+        auto pathList = GetAllPathsToRoot(idx);
         // sort pathList in descending order by retainedSize
         std::sort(pathList.begin(), pathList.end(),
             [this](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
                 if (a.empty() || b.empty()) {
                     return false;
                 }
-                const auto& aNode = insNodes[a.back()];
-                const auto& bNode = insNodes[b.back()];
-                if (aNode.retainedSize != bNode.retainedSize) {
-                    return aNode.retainedSize > bNode.retainedSize;
+                uint32_t aRet = insRetainedSizes[a.back()];
+                uint32_t bRet = insRetainedSizes[b.back()];
+                if (aRet != bRet) {
+                    return aRet > bRet;
                 }
                 if (a.size() != b.size()) {
                     return a.size() < b.size();
@@ -521,10 +677,11 @@ public:
 
     std::vector<ConstructorNode> GetRootNodes(std::set<uint8_t>& rootTypes) {
         std::vector<ConstructorNode> conNodes;
-        for (auto& con: this->conNodes) {
-            auto conNode = CreateConstructorNode(con);
-            for (auto& index : con.children) {
-                auto it = std::find(rootTypes.begin(), rootTypes.end(), this->rhs.nodes[index].rootType);
+        for (size_t ci = 0; ci < conIds.size(); ++ci) {
+            auto conNode = CreateConstructorNode(ci);
+            for (size_t k = conChildOffsets[ci]; k < conChildOffsets[ci + 1]; ++k) {
+                uint32_t index = conChildEdges[k];
+                auto it = std::find(rootTypes.begin(), rootTypes.end(), insRootTypes[index]);
                 if (it == rootTypes.end()) {
                     continue;
                 }
@@ -542,23 +699,23 @@ public:
 
     ConstructorNode GetConstructorNode(uint64_t nodeId, uint32_t startIndex, uint32_t length)
     {
-        for (auto& con: this->conNodes) {
-            if (con.id != nodeId) {
+        for (size_t ci = 0; ci < conIds.size(); ++ci) {
+            if (conIds[ci] != nodeId) {
                 continue;
             }
-            auto conNode = CreateConstructorNode(con);
+            auto conNode = CreateConstructorNode(ci);
             if (conNode.childrenCount <=0 || length <= 0) {
                 return conNode;
             }
             conNode.startPosition = startIndex;
             conNode.endPosition = startIndex + length - 1;
             auto endIndex = conNode.endPosition;
-            auto childrenCount = con.children.size();
+            auto childrenCount = conNode.childrenCount;
             if (endIndex >= childrenCount) {
                 endIndex = childrenCount - 1;
             }
             for (uint32_t i = startIndex; i <= endIndex; i++) {
-                auto index = con.children[i];
+                auto index = conChildEdges[conChildOffsets[ci] + i];
                 auto insNode = CreateInstanceNode(index);
                 conNode.children.emplace_back(insNode);
             }
@@ -623,30 +780,39 @@ bool ParseHeapSnapshotFile(std::string& filePath)
         return false;
     }
     std::string canonPath = fs::canonical(filePath).generic_string();
-    auto analyzer = HeapAnalyzer();
-    if (!analyzer.SetData(canonPath)) {
-        return false;
-    }
-    analyzer.SetDeferHeapTablesRelease(true);
-    analyzer.SetSkipRetainedPropagation(true);
-    if (!analyzer.Analyze(false)) {
-        return false;
-    }
+    RawHeapSnapshot rhs = {};
+    {
+        HeapAnalyzer analyzer;
+        if (!analyzer.SetData(canonPath)) {
+            return false;
+        }
+        analyzer.SetDeferHeapTablesRelease(true);
+        analyzer.SetSkipRetainedPropagation(true);
+        if (!analyzer.Analyze(false)) {
+            return false;
+        }
 
-    // HeapAnalyzer -> RawHeapSnapshot
-    RawHeapSnapshotData rhsd = {};
-    rhsd.rhs = analyzer.GetRawHeapSnapshot();
-    analyzer.ReleaseParseTables();
-    analyzer.ReleaseSnapshotMetadata();
-    if (rhsd.rhs.nodeCount == 0) {
+        // HeapAnalyzer -> RawHeapSnapshot
+        rhs = analyzer.GetRawHeapSnapshot();
+        analyzer.ReleaseParseTables();
+        analyzer.ReleaseSnapshotMetadata();
+    }
+    if (rhs.nodeCount == 0) {
+        return false;
+    }
+    if (rhs.nodes.size() > UINT32_MAX || rhs.edges.size() > UINT32_MAX) {
+        fprintf(stderr, "error: Snapshot '%s' exceeds supported object or reference count.\n",
+            canonPath.c_str());
         return false;
     }
     auto hashid = std::hash<std::string>()(canonPath); // fullname
-    rhsd.rhs.hashid = hashid;
-    rhsd.rhs.filePath = canonPath;
+    rhs.hashid = hashid;
+    rhs.filePath = canonPath;
 
+    RawHeapSnapshotData rhsd = {};
+    rhsd.rhs = std::move(rhs);
     rhsd.CalculateRawHeapSnapshot();
-    RawHeapSnapshotDatas[hashid] = rhsd;
+    RawHeapSnapshotDatas.insert_or_assign(hashid, std::move(rhsd));
     return true;
 }
 
@@ -1124,7 +1290,7 @@ InstanceDiffNode ExpandDiffNode(
     }
     const auto& baseSnapshot = baseSnapshotRes->second;
     const auto& targetSnapshot = targetSnapshotRes->second;
-    if (targetSnapshot.insNodeIdToIndex.count(nodeId)) {
+    if (targetSnapshot.FindInsIndex(nodeId) != RawHeapSnapshotData::kNoIndex) {
         added = false;
     }
     uint32_t addedCount = 0;
@@ -1178,28 +1344,35 @@ InstanceNode ExpandInstanceNode(
 {
     if (auto item = RawHeapSnapshotDatas.find(snapshotId); item != RawHeapSnapshotDatas.end()) {
         auto& snapshot = item->second;
-        auto idIt = snapshot.insNodeIdToIndex.find(nodeId);
-        if (idIt == snapshot.insNodeIdToIndex.end()) {
+        uint32_t idx = snapshot.FindInsIndex(nodeId);
+        if (idx == RawHeapSnapshotData::kNoIndex) {
             return InstanceNode();
         }
-        auto insNode = snapshot.insNodes[snapshot.insNodeIdToIndex[nodeId]];
-        auto res = snapshot.CreateInstanceNode(insNode.nodeIndex);
+        auto res = snapshot.CreateInstanceNode(idx);
         res.startPosition = startIndex;
         res.endPosition = startIndex + length - 1;
         if (needFields) {
-            for (auto id : getSubRange(insNode.children, startIndex, length)) {
-                if (id >= snapshot.insNodes.size()) {
+            size_t size = static_cast<size_t>(snapshot.childOffsets[idx + 1]) - snapshot.childOffsets[idx];
+            size_t start = std::min<size_t>(startIndex, size);
+            size_t validLen = std::min<size_t>(length, size - start);
+            for (size_t k = start; k < start + validLen; ++k) {
+                uint32_t id = snapshot.childEdges[snapshot.childOffsets[idx] + k];
+                if (id >= snapshot.insIds.size()) {
                     continue;
                 }
-                res.children.emplace_back(ExpandDetailNode(snapshotId, snapshot.insNodes[id].id, false, 0, 0));
+                res.children.emplace_back(ExpandDetailNode(snapshotId, snapshot.insIds[id], false, 0, 0));
             }
         }
         if (needReference) {
-            for (auto id : getSubRange(insNode.references, startIndex, length)) {
-                if (id >= snapshot.insNodes.size()) {
+            size_t size = static_cast<size_t>(snapshot.refOffsets[idx + 1]) - snapshot.refOffsets[idx];
+            size_t start = std::min<size_t>(startIndex, size);
+            size_t validLen = std::min<size_t>(length, size - start);
+            for (size_t k = start; k < start + validLen; ++k) {
+                uint32_t id = snapshot.refEdges[snapshot.refOffsets[idx] + k];
+                if (id >= snapshot.insIds.size()) {
                     continue;
                 }
-                res.retainerNodes.emplace_back(ExpandDetailNode(snapshotId, snapshot.insNodes[id].id, false, 0, 0));
+                res.retainerNodes.emplace_back(ExpandDetailNode(snapshotId, snapshot.insIds[id], false, 0, 0));
             }
         }
         return res;

@@ -1186,6 +1186,8 @@ RawHeapSnapshot HeapAnalyzer::GetRawHeapSnapshot()
 
     RawHeapSnapshot data = {};
     const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    data.nodes.reserve(n);
+    data.edges.reserve(m_outEdges.size());
     for (uint32_t i = 0; i < n; ++i) {
         RawHeapSnapshot::Node node = {};
         node.id = m_ids[i];
@@ -1196,14 +1198,14 @@ RawHeapSnapshot HeapAnalyzer::GetRawHeapSnapshot()
         node.nameIndex = GetRawHeapNameIndex(data, m_names[m_nameIds[i]], nameIndexs);
         nodeIndexs.emplace(m_ids[i], data.nodes.size());
         node.nodeIndex = data.nodes.size();
-        data.nodes.emplace_back(node);
+        data.nodes.emplace_back(std::move(node));
     }
 
     for (uint32_t i = 0; i < n; ++i) {
         for (uint32_t k = m_outOffsets[i]; k < m_outOffsets[i + 1]; ++k) {
             RawHeapSnapshot::Edge edge = {};
             edge.toNode = m_outEdges[k];
-            data.edges.emplace_back(edge);
+            data.edges.emplace_back(std::move(edge));
         }
     }
 
