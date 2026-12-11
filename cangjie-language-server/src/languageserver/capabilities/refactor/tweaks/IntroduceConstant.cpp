@@ -51,8 +51,16 @@ class IntroduceConstantRule : public TweakRule {
                     return SelectionTree::WalkAction::STOP_NOW;
                 }
 
+                // Skip attached type nodes only for plain literals. Interpolation and
+                // desugared literals are not accepted as constant initializers here.
+                auto literal = DynamicCast<LitConstExpr *>(treeNode->node);
+                if (literal && !literal->siExpr && !literal->desugarExpr) {
+                    return SelectionTree::WalkAction::SKIP_CHILDREN;
+                }
+
                 // check leaf node
-                if (CANNOT_INTRODUCE_CONST_EXPR.count(treeNode->node->astKind)
+                if ((literal && (literal->siExpr || literal->desugarExpr))
+                    || CANNOT_INTRODUCE_CONST_EXPR.count(treeNode->node->astKind)
                     || (treeNode->Children.empty() && !CheckInvalidConstExpr(treeNode->node))) {
                     isValid = false;
                     extraOptions.insert(std::make_pair("ErrorCode",
