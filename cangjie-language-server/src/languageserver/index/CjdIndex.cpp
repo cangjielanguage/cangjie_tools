@@ -4,8 +4,15 @@
 //
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <dirent.h>
+#endif
 #include "CjdIndex.h"
 #include "../common/FileStore.h"
 
@@ -39,6 +46,117 @@ void DCompilerInstance::ImportCjoToManager(const std::unique_ptr<ark::CjoManager
 // LCOV_EXCL_STOP
 namespace ark {
 namespace  lsp {
+namespace {
+struct CjdFileInfo {
+    std::string path;
+    long long size = 0;
+    long long mtime = 0;
+};
+
+constexpr int MAX_CJD_SCAN_DEPTH = 64;
+constexpr size_t MAX_CJD_FILES = 100000;
+
+std::string GetInodeKey(long long dev, long long ino)
+{
+    return std::to_string(dev) + ":" + std::to_string(ino);
+}
+
+bool ShouldScanCjdDir(const std::string &rootPath, struct stat &rootStat)
+{
+    if (rootPath.empty() || !FileUtil::FileExist(rootPath)) {
+        return false;
+    }
+#ifdef _WIN32
+    return stat(rootPath.c_str(), &rootStat) == 0 && S_ISDIR(rootStat.st_mode);
+#else
+    if (lstat(rootPath.c_str(), &rootStat) != 0) {
+        return false;
+    }
+    return !S_ISLNK(rootStat.st_mode) && S_ISDIR(rootStat.st_mode);
+#endif
+}
+
+void CollectCjdSourceFiles(const std::string &rootPath, std::vector<CjdFileInfo> &files,
+                           std::unordered_set<std::string> &visited, int depth);
+
+#ifdef _WIN32
+void CollectCjdEntriesWin(const std::string &rootPath, std::vector<CjdFileInfo> &files,
+                          std::unordered_set<std::string> &visited, int depth)
+{
+    _finddata_t fd;
+    intptr_t hFind = _findfirst(JoinPath(rootPath, "*").c_str(), &fd);
+    if (hFind == -1L) {
+        return;
+    }
+    do {
+        if ((fd.attrib & _A_SUBDIR) != 0) {
+            std::string name = fd.name;
+            if (name != "." && name != "..") {
+                CollectCjdSourceFiles(JoinPath(rootPath, name), files, visited, depth + 1);
+            }
+            continue;
+        }
+        if (files.size() >= MAX_CJD_FILES || !HasExtension(fd.name, "d")) {
+            continue;
+        }
+        files.push_back({JoinPath(rootPath, fd.name),
+            static_cast<long long>(fd.size), static_cast<long long>(fd.time_write)});
+    } while (_findnext(hFind, &fd) == 0);
+    _findclose(hFind);
+}
+#else
+void CollectCjdEntriesPosix(const std::string &rootPath, std::vector<CjdFileInfo> &files,
+                            std::unordered_set<std::string> &visited, int depth)
+{
+    DIR *dir = opendir(rootPath.c_str());
+    if (dir == nullptr) {
+        return;
+    }
+    for (auto entry = readdir(dir); entry != nullptr; entry = readdir(dir)) {
+        std::string name = entry->d_name;
+        if (name == "." || name == "..") {
+            continue;
+        }
+        std::string full = JoinPath(rootPath, name);
+        struct stat st = {};
+        if (lstat(full.c_str(), &st) != 0 || S_ISLNK(st.st_mode)) {
+            continue;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            CollectCjdSourceFiles(full, files, visited, depth + 1);
+        } else if (S_ISREG(st.st_mode) && files.size() < MAX_CJD_FILES && HasExtension(name, "d")) {
+            files.push_back({full, static_cast<long long>(st.st_size),
+                static_cast<long long>(st.st_mtime)});
+        }
+    }
+    (void)closedir(dir);
+}
+#endif
+
+void CollectCjdSourceFiles(const std::string &rootPath, std::vector<CjdFileInfo> &files,
+                           std::unordered_set<std::string> &visited, int depth)
+{
+    if (depth > MAX_CJD_SCAN_DEPTH || files.size() >= MAX_CJD_FILES) {
+        Trace::Log("cjd source scan limit reached at ", rootPath);
+        return;
+    }
+    struct stat rootStat = {};
+    if (!ShouldScanCjdDir(rootPath, rootStat)) {
+        return;
+    }
+    auto key = GetInodeKey(static_cast<long long>(rootStat.st_dev),
+        static_cast<long long>(rootStat.st_ino));
+    if (!visited.insert(key).second) {
+        return;
+    }
+#ifdef _WIN32
+    CollectCjdEntriesWin(rootPath, files, visited, depth);
+#else
+    CollectCjdEntriesPosix(rootPath, files, visited, depth);
+#endif
+}
+} // namespace
+
 CjdIndexer *CjdIndexer::instance = nullptr;
 
 void CjdIndexer::InitInstance(Callbacks *cb, const std::string& stdCjdPathOption,
@@ -379,6 +497,11 @@ void CjdIndexer::Build()
         BuildIndexFromCache();
         return;
     }
+    Trace::Log("cjd cache invalid, rebuild index from cj.d sources");
+    std::string cjdIndexDir = JoinPath(JoinPath(cjdCachePath, ".cache"), "index");
+    for (auto& idxFile: FileUtil::GetAllFilesUnderCurrentPath(cjdIndexDir, "idx")) {
+        (void) FileUtil::Remove(JoinPath(cjdIndexDir, idxFile));
+    }
     isIndexing = true;
     LoadAllCJDResource();
     BuildSourceLineIndex();
@@ -405,6 +528,26 @@ std::string CjdIndexer::GetValidCode()
     std::string reason;
     for (auto& file: FileUtil::GetAllFilesUnderCurrentPath(cjdCachePath, "idx")) {
         contents += file + FileUtil::ReadFileContent(file, reason).value_or("");
+    }
+    contents += GetCjdSourceFingerprint();
+    return std::to_string(std::hash<std::string>{}(contents));
+}
+
+std::string CjdIndexer::GetCjdSourceFingerprint()
+{
+    std::vector<CjdFileInfo> files;
+    std::unordered_set<std::string> visited;
+    CollectCjdSourceFiles(stdCjdPath, files, visited, 0);
+    CollectCjdSourceFiles(ohosCjdPath, files, visited, 0);
+    std::sort(files.begin(), files.end(),
+        [](const CjdFileInfo &a, const CjdFileInfo &b) { return a.path < b.path; });
+    std::string contents = std::to_string(files.size());
+    std::string reason;
+    for (const auto &file : files) {
+        auto content = FileUtil::ReadFileContent(file.path, reason).value_or("");
+        contents += file.path + "|" + std::to_string(file.size)
+            + "|" + std::to_string(file.mtime)
+            + "|" + std::to_string(std::hash<std::string>{}(content)) + ";";
     }
     return std::to_string(std::hash<std::string>{}(contents));
 }

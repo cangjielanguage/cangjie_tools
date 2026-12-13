@@ -139,6 +139,8 @@ private:
 
     std::string GetValidCode();
 
+    std::string GetCjdSourceFingerprint();
+
     static CjdIndexer *instance;
     std::mutex mtx;
     bool enablePackaged = true;
