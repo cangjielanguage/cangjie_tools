@@ -19,6 +19,8 @@ if (MINGW AND CMAKE_BUILD_TYPE MATCHES "Debug")
     add_compile_options("-Wa,-mbig-obj")
 endif ()
 
+option(ENABLE_WERROR "Enable -Wall -Wextra warnings" ON)
+
 function(cangjie_lsp_enable_strict_warnings target_name)
     set(strict_warning_options)
     if (CMAKE_C_COMPILER_ID STREQUAL "GNU"
@@ -43,6 +45,9 @@ function(cangjie_lsp_enable_strict_warnings target_name)
             "$<$<COMPILE_LANGUAGE:CXX>:-Wfloat-equal>"
             "$<$<COMPILE_LANGUAGE:CXX>:-Wno-pragmas>"
         )
+    endif ()
+    if (NOT ENABLE_WERROR)
+        list(FILTER strict_warning_options EXCLUDE REGEX ":-W(all|extra)>$")
     endif ()
     if (strict_warning_options)
         target_compile_options(${target_name} PRIVATE ${strict_warning_options})

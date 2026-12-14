@@ -101,6 +101,7 @@ The `build` function of `build.py` provides the following additional options:
 - `-t, --build-type BUILD_TYPE`: Specifies build output version type. Optional values are `debug/release/relwithdebinfo`.
 - `-j, --job JOB`: Specifies compilation concurrency level.
 - `--test`: Compiles output for running test cases.
+- `-W`: Builds without `-Wall` and `-Wextra`. By default these warning options are enabled.
 - `-h, --help`: Prints help information for the `build` function.
 
 Additionally, `build.py` provides the following extra functions:

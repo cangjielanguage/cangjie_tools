@@ -136,6 +136,7 @@ cjpm/target/x86_64-w64-mingw32/release/bin
 - `--target TARGET`: 指定编译目标产物的运行平台，默认值为 `native`，即本地平台，当前仅支持 `linux` 平台上通过 `--target windows-x86_64` 交叉编译 `windows-x86_64` 平台的产物；
 - `--set-rpath RPATH`: 指定 `rpath` 路径；
 - `-t, --build-type BUILD_TYPE`: 指定构建产物版本，可选值为 `debug/release`；
+- `-W`: 构建第三方库时不加 `-Wall` 和 `-Werror=return-type`，默认会加这两个告警选项；
 - `-h, --help`: 打印 `build` 功能的帮助信息。
 
 此外，`build.py` 还提供如下额外功能：

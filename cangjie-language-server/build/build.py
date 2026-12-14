@@ -187,7 +187,8 @@ def generate_cmake_commands(args):
         "cmake", HOME_DIR,
         "-G", get_generator(),
         "-DCOMPILER_TYPE=" + get_compiler_type(),
-        "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE_MAP[args.build_type]
+        "-DCMAKE_BUILD_TYPE=" + BUILD_TYPE_MAP[args.build_type],
+        "-DENABLE_WERROR=" + ("OFF" if not args.werror else "ON"),
     ]
     if TARGET_SYSTEM == TARGET_SYSTEM_TYPE.WINDOWS_X86_64:
         result.extend([
@@ -488,6 +489,10 @@ def main():
         action="store_true",
         dest="test",
         help="set for test LSP"
+    )
+    parser_build.add_argument(
+        "-W", dest="werror", action="store_false",
+        help="build without -Wall -Wextra, for compilers reporting more warnings than the pinned clang"
     )
     parser_build.set_defaults(func=build)
 

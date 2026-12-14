@@ -137,6 +137,8 @@ python3 build.py install
 python3 build.py build -h
 ```
 
+其中 `-W` 用于构建时不加 `-Wall` 和 `-Wextra`，以避免高版本 clang 产生的告警导致构建不通过；默认会加这两个告警选项。
+
 ## API 和配置说明
 
 `cjfmt` 提供以下主要命令，用于项目构建和配置管理。

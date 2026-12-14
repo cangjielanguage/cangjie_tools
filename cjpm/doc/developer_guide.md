@@ -135,6 +135,7 @@ The `build` function of `build.py` provides the following additional options:
 - `--target TARGET`: Specifies the target platform for compilation (default: `native`). Currently, only cross-compiling `windows-x86_64` artifacts from `linux` is supported via `--target windows-x86_64`.
 - `--set-rpath RPATH`: Specifies the `rpath` path.
 - `-t, --build-type BUILD_TYPE`: Specifies the build type (`debug/release`).
+- `-W`: Builds native code without `-Wall` and `-Werror=return-type`. By default these warning options are enabled.
 - `-h, --help`: Displays help information for the `build` function.
 
 Additionally, `build.py` provides the following extra functionalities:

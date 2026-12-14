@@ -137,6 +137,8 @@ View all build parameters via:
 python3 build.py build -h
 ```
 
+`-W` builds without `-Wall` and `-Wextra`, to prevent warnings reported by newer clang versions from failing the build. These warning options are enabled by default.
+
 ## API and Configuration Reference
 
 `cjfmt` provides the following main commands for project building and configuration management.

@@ -32,7 +32,7 @@ def check_call(command, cwd=None):
         return e.returncode
 
 # Build libfswatcher
-def build_fswatcher(cmake_option="", make_prefix=""):
+def build_fswatcher(cmake_option="", make_prefix="", werror=True):
     if os.path.exists(CPP_OUT_DIR):
         shutil.rmtree(CPP_OUT_DIR)
     if not os.path.exists(THIRD_PARTY_LIBUV_DIR):
@@ -43,7 +43,8 @@ def build_fswatcher(cmake_option="", make_prefix=""):
         if returncode != 0:
             return returncode
     os.makedirs(CPP_BUILD_DIR, exist_ok=True)
-    returncode = check_call(f"cmake .. {cmake_option} -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release", cwd=CPP_BUILD_DIR)
+    werror_option = "" if werror else "-DCJPM_ENABLE_WERROR=OFF "
+    returncode = check_call(f"cmake .. {cmake_option} {werror_option}-DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release", cwd=CPP_BUILD_DIR)
     if returncode != 0:
         return returncode
     returncode = check_call(f"{make_prefix}make -j4", cwd=CPP_BUILD_DIR)
@@ -62,7 +63,7 @@ def build_fswatcher(cmake_option="", make_prefix=""):
     return 0
 
 # Build cjpm
-def build(build_type, target, rpath=None, native_only=False):
+def build(build_type, target, rpath=None, native_only=False, werror=True):
     if not build_type:
         build_type = ""
     if not target:
@@ -141,9 +142,10 @@ def build(build_type, target, rpath=None, native_only=False):
     os.makedirs(os.path.join(CURRENT_DIR, 'bin', 'cjpm'), exist_ok=True)
     os.makedirs(os.path.join(CURRENT_DIR, '..', 'dist'), exist_ok=True)
 
+    fswatcher_args = {"werror": werror}
     returncode = 0
     if is_linux or is_macos:
-        returncode = build_fswatcher("")
+        returncode = build_fswatcher("", **fswatcher_args)
     if is_windows:
         root_include = os.path.join(os.environ.get("MINGW_PATH"), "include")
         target_include = os.path.join(os.environ.get("MINGW_PATH"), "x86_64-w64-mingw32", "include")
@@ -155,9 +157,9 @@ def build(build_type, target, rpath=None, native_only=False):
             except Exception as e:
                 print(f"Error: failed to copy include - {str(e)}")
                 return 1
-        returncode = build_fswatcher('-DCMAKE_TOOLCHAIN_FILE=../llvm-mingw-toolchain.cmake -DHOST_ARCH=x86_64 -DUV_BUILD_TESTS=OFF -G "MinGW Makefiles"', "mingw32-")
+        returncode = build_fswatcher('-DCMAKE_TOOLCHAIN_FILE=../llvm-mingw-toolchain.cmake -DHOST_ARCH=x86_64 -DUV_BUILD_TESTS=OFF -G "MinGW Makefiles"', "mingw32-", **fswatcher_args)
     if is_cross_windows:
-        returncode = build_fswatcher("-DCMAKE_TOOLCHAIN_FILE=../cross-windows-toolchain.cmake -DHOST_ARCH=x86_64 -DUV_BUILD_TESTS=OFF")
+        returncode = build_fswatcher("-DCMAKE_TOOLCHAIN_FILE=../cross-windows-toolchain.cmake -DHOST_ARCH=x86_64 -DUV_BUILD_TESTS=OFF", **fswatcher_args)
     if returncode != 0 or native_only:
         return returncode
 
@@ -261,6 +263,9 @@ def main():
                              action='store_true',
                              dest='native_only',
                              help='Only build native code')
+    build_parser.add_argument('-W', action='store_false', dest='werror',
+                             help='Build native code without -Wall -Werror=return-type, '
+                                  'for compilers reporting more warnings than the pinned clang')
 
     # Install command
     install_parser = subparsers.add_parser('install', help='Install cjpm')
@@ -272,7 +277,8 @@ def main():
     args = parser.parse_args()
 
     if args.command == 'build':
-        return build(build_type=args.build_type, target=args.target, rpath=args.rpath, native_only=args.native_only)
+        return build(build_type=args.build_type, target=args.target, rpath=args.rpath, native_only=args.native_only,
+                    werror=args.werror)
     elif args.command == 'install':
         return install(prefix=args.prefix)
     elif args.command == 'clean':

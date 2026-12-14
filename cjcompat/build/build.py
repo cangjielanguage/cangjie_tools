@@ -105,6 +105,7 @@ def generate_cmake_defs(args):
         return [
             '-DCMAKE_BUILD_TYPE=' + args.build_type.value,
             "-DCOVERAGE_FLAG=" + bool_to_opt(args.code_coverage),
+            "-DCJCOMPAT_ENABLE_WERROR=" + bool_to_opt(args.werror),
             '-DCMAKE_SYSTEM_NAME=' + "Windows",
             '-DCMAKE_C_COMPILER=' + 'x86_64-w64-mingw32-gcc',
             '-DCMAKE_CXX_COMPILER=' + 'x86_64-w64-mingw32-g++',
@@ -114,6 +115,7 @@ def generate_cmake_defs(args):
     return [
                '-DCMAKE_BUILD_TYPE=' + args.build_type.value,
                "-DCOVERAGE_FLAG=" + bool_to_opt(args.code_coverage),
+               "-DCJCOMPAT_ENABLE_WERROR=" + bool_to_opt(args.werror),
            ] + [arg for arg in args.cmake_args if arg != '--']
 
 def build(args):
@@ -247,6 +249,9 @@ def main():
                               type=int,
                               default=THREADS_NUM,
                               help="number of parallel jobs to run")
+    parser_build.add_argument(
+        '-W', dest="werror", action="store_false",
+        help='build without -Wall -Wextra, for compilers reporting more warnings than the pinned clang')
     parser_build.add_argument('cmake_args',
                               nargs=argparse.REMAINDER,
                               help='other arguments directly passed to CMake, '
