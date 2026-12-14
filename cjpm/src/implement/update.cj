@@ -7,7 +7,6 @@
 package cjpm.implement
 
 import std.collection.*
-import std.collection.concurrent.*
 import std.fs.*
 import std.sync.*
 import cjpm.config.*
@@ -227,11 +226,10 @@ func updateIndex(): Bool {
         updateIndexForOrg(orgDir, orgDir.name)
     }
 
-    var downloadTasks = ArrayList<Future<Bool>>()
+    let downloadTasks = ArrayList<Future<(Bool, String)>>()
     let defaultSize = 16 // default parallel value
     let actualSize = min(defaultSize, maxParallelSize)
     let downloadSem = Semaphore(actualSize)
-    let downloadErrorLogs: ConcurrentLinkedQueue<String> = ConcurrentLinkedQueue<String>()
 
     for ((org, name) in UPDATE_INDEX_LIST) {
         downloadSem.acquire()
@@ -239,33 +237,34 @@ func updateIndex(): Bool {
             spawn {
                 =>
                 try {
-                    let (flag, output) = UPDATE_DEPOT.updateIndexWithOutput(name, if (org == DEFAULT_ORGANIZATION) { "" } else { org })
-                    if (!flag) {
-                        downloadErrorLogs.add(output)
-                    }
+                    let organization = if (org == DEFAULT_ORGANIZATION) { "" } else { org }
+                    return UPDATE_DEPOT.updateIndexWithOutput(name, organization)
+                } finally {
                     downloadSem.release()
-                    return flag
-                } catch (e: Exception) { 
-                    downloadErrorLogs.add(e.message) 
-                    downloadSem.release()
-                    return false
                 }
             }
         )
     }
 
-    var downloadFlag = true
+    // Join every refresh before consuming diagnostics or starting dependency resolution.
+    let downloadErrorLogs = ArrayList<String>()
     for (task in downloadTasks) {
-        downloadFlag &&= task.get()
+        try {
+            if (let (false, output) <- task.get()) {
+                downloadErrorLogs.add(output)
+            }
+        } catch (e: Exception) {
+            downloadErrorLogs.add(e.message)
+        }
     }
 
-    if (!downloadFlag) {
+    if (!downloadErrorLogs.isEmpty()) {
         logDownloadErrors(downloadErrorLogs)
     }
     return true
 }
 
-func logDownloadErrors(downloadErrorLogs: ConcurrentLinkedQueue<String>): Unit {
+func logDownloadErrors(downloadErrorLogs: ArrayList<String>): Unit {
     var hasOpenSSLError = false
     var hasConnectError = false
     let unknownErrors = HashSet<String>() 
