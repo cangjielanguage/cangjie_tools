@@ -992,6 +992,52 @@ namespace test::common {
         return result;
     }
 
+    static void ChangeCommandArgumentUrls(const std::string &projectPath, nlohmann::json &member,
+        std::string &rootUri, bool &isMultiModule)
+    {
+        if (!member.contains("command") || !member["command"].contains("arguments") ||
+            !member["command"]["arguments"].is_array()) {
+            return;
+        }
+        for (auto &argument : member["command"]["arguments"]) {
+            if (argument.is_object() && argument.contains("file") && argument["file"].is_string()) {
+                // Repository-relative goldens are resolved by GetFileUrl when creating executable ranges.
+                // They do not share the initialize root URI and must retain their source-file suffix.
+                if (argument["file"].get<std::string>().find("test/testChr/") != std::string::npos) {
+                    continue;
+                }
+                ChangeMessageUrlOfTextDocument(projectPath, argument["file"], rootUri, isMultiModule);
+            }
+        }
+    }
+
+    static void ChangeResultUrls(const std::string &projectPath, nlohmann::json &result,
+        std::string &rootUri, bool &isMultiModule)
+    {
+        if (result.is_null()) {
+            return;
+        }
+        if (result.is_array()) {
+            for (auto &member : result) {
+                ChangeCommandArgumentUrls(projectPath, member, rootUri, isMultiModule);
+                if (member.contains("uri")) {
+                    ChangeMessageUrlOfTextDocument(projectPath, member["uri"], rootUri, isMultiModule);
+                }
+                if (member.contains("location") && member["location"].contains("uri")) {
+                    ChangeMessageUrlOfTextDocument(projectPath, member["location"]["uri"], rootUri, isMultiModule);
+                }
+            }
+            return;
+        }
+        if (result.contains("documentChanges")) {
+            for (auto &member : result["documentChanges"]) {
+                ChangeMessageUrlOfTextDocument(projectPath, member["textDocument"]["uri"], rootUri, isMultiModule);
+            }
+            return;
+        }
+        ChangeMessageUrlOfTextDocument(projectPath, result["uri"], rootUri, isMultiModule);
+    }
+
     void ChangeMessageUrlForBaseFile(const std::string &testFilePath, nlohmann::json &resultBase, std::string &rootUri,
                                      bool &isMultiModule) {
         std::ifstream infile;
@@ -1014,25 +1060,7 @@ namespace test::common {
             return;
         }
         if (resultBase.contains("result")) {
-            if (resultBase["result"].is_null()) {
-                return;
-            }
-            if (resultBase["result"].is_array()) {
-                for (auto &member: resultBase["result"]) {
-                    if (member.contains("uri")) {
-                        ChangeMessageUrlOfTextDocument(projectPath, member["uri"], rootUri, isMultiModule);
-                    }
-                    if (member.contains("location") && member["location"].contains("uri")) {
-                        ChangeMessageUrlOfTextDocument(projectPath, member["location"]["uri"], rootUri, isMultiModule);
-                    }
-                }
-            } else if (resultBase["result"].contains("documentChanges")) {
-                for (auto &member: resultBase["result"]["documentChanges"]) {
-                    ChangeMessageUrlOfTextDocument(projectPath, member["textDocument"]["uri"], rootUri, isMultiModule);
-                }
-            } else {
-                ChangeMessageUrlOfTextDocument(projectPath, resultBase["result"]["uri"], rootUri, isMultiModule);
-            }
+            ChangeResultUrls(projectPath, resultBase["result"], rootUri, isMultiModule);
         } else if (resultBase.contains("method") && resultBase["method"] == "textDocument/extendPublishDiagnostics") {
             ChangeMessageUrlOfTextDocument(projectPath, resultBase["params"]["uri"], rootUri, isMultiModule);
         }

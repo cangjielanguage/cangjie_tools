@@ -1234,6 +1234,7 @@
 {"codeAction":{"testFile":"IntroduceParameter_Constraint_002.test","id":"10"}}
 {"codeAction":{"testFile":"IntroduceParameter_Constraint_003.test","id":"10"}}
 {"codeAction":{"testFile":"IntroduceParameter_Constraint_004.test","id":"10"}}
+{"codeAction":{"testFile":"IntroduceConstant_StringConcat.test","id":"10"}}
 
 {"applyEdit":{"testFile":"ExtractMethod_Apply_003.test","method":"workspace/applyEdit"}}
 {"applyEdit":{"testFile":"ExtractVariable_Apply_001.test","method":"workspace/applyEdit"}}
