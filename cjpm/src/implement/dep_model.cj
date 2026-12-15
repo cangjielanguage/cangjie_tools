@@ -1030,7 +1030,8 @@ class DepModel {
             if (v.isGitDep() && let Some(locked) <- this.lockedMap.get(name)) {
                 let (_, error) = locked.isAlternative(v)
                 if (error.isEmpty()) {
-                    v.commitId = locked.commitId
+                    // Preserve the spelling of an explicit pin for existing case-sensitive caches.
+                    v.commitId = v.commitId ?? locked.commitId
                     v.outputType = v.outputType ?? locked.outputType
                 } else {
                     eprintln("Error: locked dependency '${name}' changed; run 'cjpm update'")

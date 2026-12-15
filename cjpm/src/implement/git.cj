@@ -16,6 +16,17 @@ const WINDOWS_LOCAL_FILE_REGEX = "^[A-Za-z]:.+$"
 const URL_WITH_SPACE = "^.*\\s+.*$"
 
 public class GitCli {
+    func clearMismatchedOrigin(path: Path, url: String): Bool {
+        let (ok, origin, _) = execWithOutput("git", ArrayList<String>([
+            "--git-dir=${path.join(".git")}", "config", "--local", "--get", "remote.origin.url"
+        ]))
+        if (!ok) {
+            eprintln("Error: cannot read the origin of Git cache '${path}'")
+            return false
+        }
+        return origin.trimAscii() == url || deleteDirectory(path.toString())
+    }
+
     func resolvedCommit(path: String): ?String {
         let (ok, output, _) = execWithOutput("git", ArrayList<String>([
             "--git-dir=${Path(path).join(".git")}", "rev-parse", "HEAD"
@@ -27,9 +38,11 @@ public class GitCli {
         setVariable("GIT_TERMINAL_PROMPT", "0")
         setVariable("GIT_SSH_COMMAND", "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=ask")
 
-        let (success, outInfo, errInfo) = execWithOutput("git", ArrayList<String>(["ls-remote", url, ref]),
+        let result = execWithOutput("git", ArrayList<String>(["ls-remote", "--", url, ref]),
             timeout: Duration.second * 30)
+        let (success, outInfo, _) = result
         if (!success) {
+            let (_, _, errInfo) = result
             eprintln("Error invoking git:")
             eprintln(errInfo + outInfo)
             return None
@@ -54,13 +67,18 @@ public class GitCli {
         setVariable("GIT_WORK_TREE", targetDir)
 
         // same as `git clone` but allows to fetch by commit hash
-        let error = execAndGetError("init") ?? execAndGetError("remote add --no-tags origin ${url}") ??
-            execAndGetError("fetch --depth=1 origin ${hash}") ?? execAndGetError("checkout --force ${hash}") ??
-            return true
-
-        eprintln("Error invoking git:")
-        eprintln(error)
-        return false
+        let commands = [
+            "init", "remote add --no-tags origin ${url}",
+            "fetch --depth=1 -- origin ${hash}", "checkout --force ${hash} --"
+        ]
+        for (command in commands) {
+            if (let Some(error) <- execAndGetError(command)) {
+                eprintln("Error invoking git:")
+                eprintln(error)
+                return false
+            }
+        }
+        return true
     }
 
     // returns Some if unsuccessfull
@@ -74,8 +92,22 @@ public class GitCli {
         }
     }
 
-    func getCommitHashFromName(url: String, name: ?String): ?String {
-        let target = name ?? "HEAD"
+    func isValidRef(name: String, namespace: String): Bool {
+        if (name.isEmpty() || name.startsWith("-")) {
+            return false
+        }
+        let (valid, _, _) = execWithOutput("git", ArrayList<String>(["check-ref-format", "refs/${namespace}/${name}"]))
+        return valid
+    }
+
+    func getCommitHashFromName(url: String, branch: ?String, tag: ?String): ?String {
+        let target = branch ?? tag ?? "HEAD"
+        if (branch.isSome() || tag.isSome()) {
+            if (!isValidRef(target, if (branch.isSome()) { "heads" } else { "tags" })) {
+                eprintln("Error: invalid Git branch or tag name")
+                return None
+            }
+        }
         let hash = getRemoteRef(url, target)
         if (hash.isNone()) {
             eprintln("Error: reference '${target}' not found in git repository with url: ${url}")
@@ -93,6 +125,35 @@ func getGitStoragePath(): Path {
     return Path(FINAL_CJPM_CONFIG_INFO.repository[REPO_CACHE_NAME].path).join("git")
 }
 
+func prepareGitCachePath(storage: Path, name: String, commit: String, url: String): ?String {
+    if (!isFullGitCommit(commit)) {
+        eprintln("Error: expected a full Git commit ID (40 or 64 hexadecimal digits)")
+        return None
+    }
+    try {
+        let parent = storage.join(name)
+        let original = parent.join(commit)
+        let path = if (exists(original)) { original } else { parent.join(commit.toAsciiLower()) }
+        if (!exists(path.parent)) {
+            return path.toString()
+        }
+        let root = canonicalize(storage).toString() + PATH_SPLIT_CHAR
+        for (part in [path.parent, path]) {
+            if (exists(part) && !canonicalize(part).toString().startsWith(root)) {
+                eprintln("Error: Git dependency path is outside the cache directory")
+                return None
+            }
+        }
+        if (directoryExists(path.toString()) && !GitCli().clearMismatchedOrigin(path, url)) {
+            return None
+        }
+        return path.toString()
+    } catch (e: FSException) {
+        eprintln("Error checking Git cache: ${e.message}")
+        return None
+    }
+}
+
 public func downloadGitDep(name: String, v: DepInfo): ?(String, String, Bool) {
     let gitStoragePath = getGitStoragePath()
     let git = GitCli()
@@ -107,8 +168,8 @@ public func downloadGitDep(name: String, v: DepInfo): ?(String, String, Bool) {
         eprintln("Error: invalid remote url: '${url}'")
         return None
     }
-    let targetCommit = v.commitId ?? git.getCommitHashFromName(url, v.branch ?? v.tag) ?? return None
-    let dependencyPath = gitStoragePath.join(swapOrgName(name)).join(targetCommit).toString()
+    let targetCommit = v.commitId ?? git.getCommitHashFromName(url, v.branch, v.tag) ?? return None
+    let dependencyPath = prepareGitCachePath(gitStoragePath, swapOrgName(name), targetCommit, url) ?? return None
     if (directoryExists(dependencyPath)) {
         return (dependencyPath, git.resolvedCommit(dependencyPath) ?? return None, false)
     } else {
