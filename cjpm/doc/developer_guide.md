@@ -282,6 +282,9 @@ Key configuration fields:
       [dependencies]
       pro0 = { path = "./pro0" }
       ```
+
+      When resolving a Git branch, tag, or `HEAD` over SSH, `cjpm` uses the caller's `GIT_SSH_COMMAND` for both lookup and fetch. It uses the built-in SSH command only if the variable is unset. If the caller's command fails, `cjpm` reports the error without retrying with another command. For an explicit `commitId`, Git selects the SSH command using its own configuration. These settings apply only to Git subprocesses for the current dependency.
+
     - `ffi.c`: Configures external C library dependencies.
       ```toml
       [ffi.c]

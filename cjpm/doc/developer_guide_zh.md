@@ -293,6 +293,8 @@ Use "cjpm [subcommand] --help" for more information about a command.
         pro0 = { path = "./pro0" }
         ```
 
+        通过 SSH 查询 Git 依赖的分支、标签或 `HEAD` 时，`cjpm` 使用调用方设置的 `GIT_SSH_COMMAND`，后续拉取沿用同一命令。仅当该变量未设置时，`cjpm` 才使用内置 SSH 命令。调用方指定的命令失败时，`cjpm` 直接报错，不切换命令重试。直接指定 `commitId` 时，由 Git 按自身配置选择 SSH 命令。以上设置仅作用于当前依赖的 Git 子进程。
+
     - `ffi.c` 字段：
 
         该字段用于进行当前仓颉模块外部依赖 `c` 库的配置。该字段配置了依赖该库所需要的信息，包含库名和路径。

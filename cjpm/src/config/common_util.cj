@@ -34,17 +34,18 @@ public func execAndToTerminal(exeTool: String, arguments: Array<String>, timeout
 // Execute the command and store the output.
 public func execWithOutput(exeTool: String, arguments: ArrayList<String>,
     envMap!: HashMap<String, String> = HashMap<String, String>(), timeout!: Option<Duration> = None,
-    workingDirectory!: ?Path = None, spawnForScript!: Bool = false): (Bool, String, String) {
+    workingDirectory!: ?Path = None, spawnForScript!: Bool = false,
+    envBuilder!: ?EnvironmentBuilder = None): (Bool, String, String) {
     let subProcess: SubProcess
     var returnCode: Int64
     var outInfo = ""
     var errInfo = ""
     try {
-        if (envMap.isEmpty()) {
+        if (envMap.isEmpty() && envBuilder.isNone()) {
             subProcess = launch(exeTool, arguments.toArray(), workingDirectory: workingDirectory,
                 stdOut: ProcessRedirect.Pipe, stdErr: ProcessRedirect.Pipe)
         } else {
-            let env = HashMap<String, String>(getVariables())
+            let env = (envBuilder ?? EnvironmentBuilder()).finish(getVariables())
             for ((k, v) in envMap) {
                 if (env.contains(k)) {
                     env[k] = v + env[k]
