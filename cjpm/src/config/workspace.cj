@@ -122,21 +122,12 @@ public class WorkSpace <: Serializable<WorkSpace> {
     }
 }
 
-public func checkForWorkspace(rootPath: String, tomlInfo: TomlInfo, memberModule: String, isDebug!: Bool = false,
-    isTest!: Bool = false, checkWorkspaceDir!: Bool = true): Bool {
-    if (tomlInfo.isPkgConfig) {
-        if (!memberModule.isEmpty()) {
-            eprintln("Error: the -m/--member option can only be used in a workspace")
-            return false
-        }
-        COMMON_INFO.singleModuleName = tomlInfo.pkg.name
-        return true
-    }
-    COMMON_INFO.inWorkspace = true
+public struct WorkspaceCheckOptions {
+    public WorkspaceCheckOptions(let isDebug!: Bool = false, let isTest!: Bool = false,
+        let checkWorkspaceDir!: Bool = true, let requireCLibs!: Bool = true) {}
+}
 
-    if (!verifyModuleConfig(tomlInfo, rootPath, rootPath, isTest: isTest)) {
-        return false
-    }
+func configureWorkspaceOptions(rootPath: String, tomlInfo: TomlInfo): Bool {
     let configFilePath: String = Path(rootPath).join(CONFIG_FILE_NAME).toString()
     if (!safeCheck(tomlInfo.workspace.compileOption, configFilePath)) {
         return false
@@ -158,9 +149,29 @@ public func checkForWorkspace(rootPath: String, tomlInfo: TomlInfo, memberModule
         return false
     }
     COMMON_INFO.scriptDir = tomlInfo.workspace.scriptDir
+    return true
+}
 
+public func checkForWorkspace(rootPath: String, tomlInfo: TomlInfo, memberModule: String,
+    options!: WorkspaceCheckOptions = WorkspaceCheckOptions()): Bool {
+    if (tomlInfo.isPkgConfig) {
+        if (!memberModule.isEmpty()) {
+            eprintln("Error: the -m/--member option can only be used in a workspace")
+            return false
+        }
+        COMMON_INFO.singleModuleName = tomlInfo.pkg.name
+        return true
+    }
+    COMMON_INFO.inWorkspace = true
+
+    if (!verifyModuleConfig(tomlInfo, rootPath, rootPath, isTest: options.isTest, requireCLibs: options.requireCLibs)) {
+        return false
+    }
+    if (!configureWorkspaceOptions(rootPath, tomlInfo)) {
+        return false
+    }
     if (!verifyMembers(rootPath, tomlInfo.workspace.members, tomlInfo.workspace.buildMembers,
-        tomlInfo.workspace.testMembers, checkWorkspaceDir)) {
+        tomlInfo.workspace.testMembers, options.checkWorkspaceDir)) {
         return false
     }
 
@@ -177,27 +188,31 @@ public func checkForWorkspace(rootPath: String, tomlInfo: TomlInfo, memberModule
         }
     }
 
+    return applyWorkspaceDependencies(rootPath, tomlInfo, options)
+}
+
+func applyWorkspaceDependencies(rootPath: String, tomlInfo: TomlInfo, options: WorkspaceCheckOptions): Bool {
     COMMON_INFO.dependencies = tomlInfo.dependencies
-    if (isTest) {
+    if (options.isTest) {
         COMMON_INFO.testDependencies = tomlInfo.testDependencies
     }
     COMMON_INFO.scriptDependencies = tomlInfo.scriptDependencies
     COMMON_INFO.replaceDeps = tomlInfo.replaceDeps
-    if (buildCheckFfi(tomlInfo, targetConfigName, tomlInfo.ffi.cLibs, isDebug)) {
+    if (buildCheckFfi(tomlInfo, targetConfigName, tomlInfo.ffi.cLibs, options.isDebug)) {
         COMMON_INFO.ffi = tomlInfo.ffi
     }
-    if (buildCheckFfi(tomlInfo, crossCompileTarget, tomlInfo.crossFfi.cLibs, isDebug)) {
+    if (buildCheckFfi(tomlInfo, crossCompileTarget, tomlInfo.crossFfi.cLibs, options.isDebug)) {
         COMMON_INFO.crossFfi = tomlInfo.crossFfi
     }
 
     COMMON_INFO.targetConfigMap = tomlInfo.targetConfigMap
     if (crossCompileTarget.isEmpty()) {
-        return COMMON_INFO.replaceTargetInfo(rootPath, targetConfigName, isDebug: isDebug, isTest: isTest)
+        return COMMON_INFO.replaceTargetInfo(rootPath, targetConfigName, isDebug: options.isDebug, isTest: options.isTest)
     }
-    if (!COMMON_INFO.replaceTargetInfo(rootPath, crossCompileTarget, isDebug: isDebug, isTest: isTest)) {
+    if (!COMMON_INFO.replaceTargetInfo(rootPath, crossCompileTarget, isDebug: options.isDebug, isTest: options.isTest)) {
         return false
     }
-    return COMMON_INFO.getNativeOverrideOption(rootPath, targetConfigName, isDebug)
+    return COMMON_INFO.getNativeOverrideOption(rootPath, targetConfigName, options.isDebug)
 }
 
 public func verifyMembers(rootPath: String, members: ArrayList<String>, buildMembers: ArrayList<String>,

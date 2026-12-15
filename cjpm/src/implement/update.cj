@@ -29,7 +29,8 @@ public func doUpdate(): Bool {
     UPDATE_ANALYSIS_ENGINE.rootModulePath = getCanonicalPath(DIR_CURRENT)
 
     var tomlInfo: TomlInfo = loadModuleFile(DIR_CURRENT) ?? return false
-    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, "")) {
+    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, "",
+        options: WorkspaceCheckOptions(requireCLibs: false))) {
         return false
     }
 
@@ -71,7 +72,7 @@ public func doUpdate(): Bool {
         if (!tomlInfo.pkg.organization.isEmpty()) {
             tomlInfo.pkg.name = tomlInfo.pkg.organization + "::" + tomlInfo.pkg.name
         }
-        if (!verifyModuleConfig(tomlInfo, finalDep.sourcePath, DIR_CURRENT)) {
+        if (!verifyModuleConfig(tomlInfo, finalDep.sourcePath, DIR_CURRENT, requireCLibs: false)) {
             return false
         }
     }
@@ -109,7 +110,7 @@ func updateDepMap(path: String, preName: String, prePath: String, requires: ?Dep
         }
     }
 
-    if (!verifyModuleConfig(tomlInfo, curModulePath, DIR_CURRENT)) {
+    if (!verifyModuleConfig(tomlInfo, curModulePath, DIR_CURRENT, requireCLibs: false)) {
         return false
     }
 

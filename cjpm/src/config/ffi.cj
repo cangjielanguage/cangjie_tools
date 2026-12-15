@@ -61,7 +61,8 @@ public class ForeignInterfaces <: Serializable<ForeignInterfaces> {
     }
 }
 
-func verifyCLibConfig(cLibs: HashMap<String, String>, path: String, jsonPath: String, targetString!: String = ""): Bool {
+func verifyCLibConfig(cLibs: HashMap<String, String>, path: String, jsonPath: String, targetString!: String = "",
+    requireCLibs!: Bool = true): Bool {
     var flag = true
     for ((cLibName, cLibPath) in cLibs) {
         if (!cLibNameCheck(cLibName, jsonPath)) {
@@ -75,7 +76,7 @@ func verifyCLibConfig(cLibs: HashMap<String, String>, path: String, jsonPath: St
         }
 
         // File exist Check.
-        if (!isCLibExist(cLibName, cLibs[cLibName], "'${targetString}ffi.c' field at ${jsonPath}")) {
+        if (requireCLibs && !isCLibExist(cLibName, cLibs[cLibName], "'${targetString}ffi.c' field at ${jsonPath}")) {
             flag = false
         }
     }

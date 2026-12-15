@@ -72,7 +72,7 @@ func resolve(globalConfig: GlobalConfig, isScriptDep!: Bool = false,
 
 public func doCheck(memberModule: String, testCheck: Bool): Bool {
     let tomlInfo: TomlInfo = loadModuleFile(DIR_CURRENT) ?? return false
-    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, memberModule, isTest: testCheck)) {
+    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, memberModule, options: WorkspaceCheckOptions(isTest: testCheck))) {
         return false
     }
 

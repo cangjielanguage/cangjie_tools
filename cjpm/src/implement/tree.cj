@@ -18,7 +18,7 @@ public func doTree(treeConfig: TreeConfig): Bool {
     }
 
     let tomlInfo: TomlInfo = loadModuleFile(DIR_CURRENT) ?? return false
-    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, "", isTest: !treeConfig.noTest)) {
+    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, "", options: WorkspaceCheckOptions(isTest: !treeConfig.noTest))) {
         return false
     }
 

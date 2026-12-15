@@ -102,7 +102,8 @@ public func doTest(unparseArgs: Array<String>, testConfig: TestConfig): Bool {
         return false
     }
 
-    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, testConfig.memberModule, isDebug: testConfig.isDebug, isTest: true)) {
+    if (!checkForWorkspace(DIR_CURRENT, tomlInfo, testConfig.memberModule,
+        options: WorkspaceCheckOptions(isDebug: testConfig.isDebug, isTest: true))) {
         return false
     }
     if (COMMON_INFO.inWorkspace && !testConfig.isModuleTest && !testConfig.memberModule.isEmpty()) {

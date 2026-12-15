@@ -265,23 +265,24 @@ func mergeTargetConfig(path: String, oriInfo: TargetInfo, targetConfigMap: HashM
 }
 
 public func verifyTargetConfig(targetConfigMap: HashMap<String, TargetConfig>, path: String, configFilePath: String,
-    isTest!: Bool = false): Bool {
+    isTest!: Bool = false, requireCLibs!: Bool = true): Bool {
     if (targetConfigMap.contains(targetConfigName) && (!verifyTargetInfo(
-        targetConfigMap[targetConfigName].commonTargetInfo, path, configFilePath, isTest) ||
-        !verifyTargetInfo(targetConfigMap[targetConfigName].debugTargetInfo, path, configFilePath, isTest) ||
-        !verifyTargetInfo(targetConfigMap[targetConfigName].releaseTargetInfo, path, configFilePath, isTest))) {
+        targetConfigMap[targetConfigName].commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
+        !verifyTargetInfo(targetConfigMap[targetConfigName].debugTargetInfo, path, configFilePath, isTest, requireCLibs) ||
+        !verifyTargetInfo(targetConfigMap[targetConfigName].releaseTargetInfo, path, configFilePath, isTest, requireCLibs))) {
         return false
     }
     if (!crossCompileTarget.isEmpty() && targetConfigMap.contains(crossCompileTarget) && (!verifyTargetInfo(
-        targetConfigMap[crossCompileTarget].commonTargetInfo, path, configFilePath, isTest) ||
-        !verifyTargetInfo(targetConfigMap[crossCompileTarget].debugTargetInfo, path, configFilePath, isTest) ||
-        !verifyTargetInfo(targetConfigMap[crossCompileTarget].releaseTargetInfo, path, configFilePath, isTest))) {
+        targetConfigMap[crossCompileTarget].commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
+        !verifyTargetInfo(targetConfigMap[crossCompileTarget].debugTargetInfo, path, configFilePath, isTest, requireCLibs) ||
+        !verifyTargetInfo(targetConfigMap[crossCompileTarget].releaseTargetInfo, path, configFilePath, isTest, requireCLibs))) {
         return false
     }
     return true
 }
 
-func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: String, isTest: Bool): Bool {
+func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: String, isTest: Bool,
+    requireCLibs: Bool): Bool {
     if (!safeCheck(targetInfo.compileOption, configFilePath) ||
         !safeCheck(targetInfo.overrideCompileOption, configFilePath) || !safeCheck(targetInfo.linkOption, configFilePath
     )) {
@@ -307,7 +308,8 @@ func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: Stri
         "'target.${targetInfo.targetName}.replace' field at ${configFilePath}", path)) {
         return false
     }
-    if (!verifyCLibConfig(targetInfo.ffi.cLibs, path, configFilePath, targetString: "target.${targetInfo.targetName}.")) {
+    if (!verifyCLibConfig(targetInfo.ffi.cLibs, path, configFilePath, targetString: "target.${targetInfo.targetName}.",
+        requireCLibs: requireCLibs)) {
         return false
     }
 
