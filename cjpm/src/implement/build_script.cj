@@ -175,17 +175,29 @@ let resolvedScriptDeps = HashMap<String, HashMap<String, DepInfo>>()
 func getDepPath(modulePath: String, depName: String, depInfo: DepInfo): Option<String> {
     if (let Some(depPath) <- depInfo.path) {
         return getPath(modulePath, depPath)
-    } else if (depInfo.isCenterRepoDep() && let Some(version) <- depInfo.version) {
-        return "${modulePath}${SCRIPT_DEPENDENCIES_MARK}${depName}-${version}"
-    } else {
-        return if (let Some((path, commit, _)) <- downloadGitDep(depName, depInfo)) {
-            depInfo.commitId = commit
-            getCanonicalPath(path)
-        } else {
-            eprintln("Error: failed to retrieve git dependency ${depName}")
-            Option.None
-        }
     }
+    if (depInfo.isCenterRepoDep() && let Some(version) <- depInfo.version) {
+        return "${modulePath}${SCRIPT_DEPENDENCIES_MARK}${depName}-${version}"
+    }
+    if (let Some((path, commit, _)) <- downloadGitDep(depName, depInfo)) {
+        depInfo.commitId = commit
+        return resolveScriptModulePath(depName, path)
+    }
+    eprintln("Error: failed to retrieve git dependency ${depName}")
+    return None
+}
+
+private func resolveScriptModulePath(depName: String, path: String): Option<String> {
+    let manifest = loadModuleFile(path) ?? return None
+    if (!manifest.isWorkSpaceConfig) {
+        return getCanonicalPath(path)
+    }
+    let member = searchModuleFromWorkspace(manifest, depName, path)
+    if (member.isEmpty()) {
+        eprintln("Error: the member module '${depName}' does not exist in the workspace of '${path}'")
+        return None
+    }
+    return member
 }
 
 func getScriptDeps(scriptConfig: ScriptConfig): HashMap<String, DepInfo> {
