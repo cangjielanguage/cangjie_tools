@@ -523,7 +523,7 @@ public class DepAnalysisEngine {
             let names = HashSet<String>()
             if (dep.isCenterRepoDep()) {
                 let version = dep.version.getOrThrow()
-                dep.source = "registry+${this.depot.baseUrl.removeSuffix("/")}"
+                dep.source = "registry+${this.depot.baseUrl}"
                 let checksum = this.indexMap[name][version].sha256sum.toAsciiLower()
                 dep.checksum = if (checksum.isEmpty()) { "" } else { "sha256:${checksum}" }
                 names.add(all: this.collectDepMap(name, version).keys())

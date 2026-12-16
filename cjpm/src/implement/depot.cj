@@ -10,6 +10,7 @@ import std.net.*
 import std.io.*
 import std.fs.*
 import std.collection.*
+import std.convert.RadixConvertible
 import stdx.net.http.*
 import stdx.net.tls.common.*
 import stdx.net.tls.*
@@ -30,6 +31,13 @@ let tcpSocketConnector = {
         return socket
 }
 
+// Preserve all 64 bits when the string hash is negative.
+@OverflowWrapping
+private func registryCacheName(key: String, baseUrl: String): String {
+    let hash = UInt64(baseUrl.hashCode()).toString(radix: 16).padStart(16, padding: "0")
+    return "${key}-${hash}"
+}
+
 public class Depot {
     public var baseUrl: String = ""
     public var token: String = ""
@@ -43,15 +51,18 @@ public class Depot {
             return false
         }
 
-        this.baseUrl = FINAL_CJPM_CONFIG_INFO.repository[REPO_HOME_NAME].registry
+        // Requests, cache paths and lockfile sources share the same registry base URL.
+        this.baseUrl = FINAL_CJPM_CONFIG_INFO.repository[REPO_HOME_NAME].registry.removeSuffix("/")
         this.token = FINAL_CJPM_CONFIG_INFO.repository[REPO_HOME_NAME].token
-        this.localRepo = Path(FINAL_CJPM_CONFIG_INFO.repository[REPO_CACHE_NAME].path).join("repository").toString()
 
         if (baseUrl.isEmpty()) {
             eprintln("${alertLevel}: get registry of [repository.home] failed, please check if cangjie-repo.toml is set up correctly")
             return false
         }
 
+        let cache = FINAL_CJPM_CONFIG_INFO.repository[REPO_CACHE_NAME].path
+        let name = registryCacheName(REPO_HOME_NAME, baseUrl)
+        this.localRepo = Path(cache).join("repository").join(name).toString()
         this.global = FINAL_CJPM_CONFIG_INFO.global
 
         return true
