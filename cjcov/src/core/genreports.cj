@@ -165,14 +165,13 @@ class Html {
                 rowMap["ALTSTYLE"] = ""
             }
 
-            var relSrcFileName = hd.getRelSrcFileName(this.options)
-
-            // Replace some special char with '_', so that the html file can jump rightly.
-            var htmlName = replaceSpecialChar(relSrcFileName) + ".html"
+            let relSrcFileName = hd.getRelSrcFileName(this.options)
+            let displayName = covertHtmlStr(relSrcFileName)
             if (!this.options.htmldetail) {
-                rowMap["FILE_NAME"] = relSrcFileName
+                rowMap["FILE_NAME"] = displayName
             } else {
-                rowMap["FILE_NAME"] = #"<a href=""# + htmlName + "\">" + relSrcFileName + "</a>"
+                let htmlName = replaceSpecialChar(relSrcFileName) + ".html"
+                rowMap["FILE_NAME"] = #"<a href=""# + htmlName + "\">" + displayName + "</a>"
             }
 
             rowMap = getFileCoverageDataMap(rowMap, hd)
@@ -324,7 +323,7 @@ class Html {
             data["COVERAGE_MED"] = MEDIUM_COVERAGE.format(".1")
             data["COVERAGE_HIGH"] = HIGH_COVERAGE.format(".1")
 
-            data["FILENAME"] = covCls.getRelSrcFileName(this.options)
+            data["FILENAME"] = covertHtmlStr(covCls.getRelSrcFileName(this.options))
 
             var (lineTotal, lineCovered, lineCoverage) = covdata[fname].coverage()
             data["LINES_EXEC"] = lineCovered.toString()
