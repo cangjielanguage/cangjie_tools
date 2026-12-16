@@ -1,0 +1,1 @@
+{"stderrMustNotContain":"ParseASTException","id":19,"jsonrpc":"2.0","result":[{"deprecated":false,"detail":"public let detail: Int64 = 1","documentation":"","filterText":"detail","insertText":"detail","insertTextFormat":1,"kind":6,"label":"detail","sortText":""}]}

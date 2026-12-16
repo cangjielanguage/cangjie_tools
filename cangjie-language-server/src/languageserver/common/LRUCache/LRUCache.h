@@ -65,6 +65,16 @@ public:
         return it->second;
     }
 
+    std::vector<OwnedPtr<AST::Decl>> ExpandDecl(const std::string &key, OwnedPtr<AST::Decl> decl)
+    {
+        std::shared_lock<std::shared_mutex> lock(mtx);
+        auto it = lruHashMap.find(key);
+        if (it == lruHashMap.end() || !it->second->second || !decl) {
+            return {};
+        }
+        return it->second->second->ExpandDecl(std::move(decl));
+    }
+
     std::string Set(const std::string &key, std::unique_ptr<Cangjie::LSPCompilerInstance> &value)
     {
         std::unique_lock<std::shared_mutex> lock(mtx);

@@ -1,0 +1,4 @@
+cd "${caseProPath}"
+mkdir macroBin
+mkdir macroBin/completion_model
+cjc --compile-macro --output-dir=macroBin/completion_model -p macros

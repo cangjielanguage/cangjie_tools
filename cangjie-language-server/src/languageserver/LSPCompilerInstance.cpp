@@ -6,7 +6,9 @@
 
 #include "LSPCompilerInstance.h"
 
+#include <algorithm>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +33,33 @@ inline bool ShouldSkipDecl(const Decl &decl)
     const Decl &beCheckedDecl = md && md->desugarDecl ? *md->desugarDecl : decl;
     return beCheckedDecl.TestAnyAttr(Attribute::HAS_BROKEN, Attribute::IS_BROKEN)
         || !Ty::IsTyCorrect(beCheckedDecl.GetTy());
+}
+
+void RecoverIncompleteMacroMembers(File &file)
+{
+    if (!file.hasMacro) {
+        return;
+    }
+    std::set<Position> missingMembers;
+    std::vector<MacroInvocation *> declarations;
+    Walker(&file, [&](Ptr<Node> node) {
+        if (auto invocation = node->GetInvocation(); invocation && invocation->decl) {
+            declarations.push_back(invocation.get());
+        } else if (auto member = DynamicCast<MemberAccess>(node); member && member->field == INVALID_IDENTIFIER) {
+            missingMembers.insert(member->dotPos);
+        }
+        return VisitAction::WALK_CHILDREN;
+    }).Walk();
+    if (missingMembers.empty()) {
+        return;
+    }
+    const auto isIncompleteDot = [&missingMembers](const Token &token) {
+        return token.kind == TokenKind::DOT && missingMembers.count(token.Begin()) != 0;
+    };
+    for (auto invocation : declarations) {
+        auto &args = invocation->args;
+        args.erase(std::remove_if(args.begin(), args.end(), isIncompleteDot), args.end());
+    }
 }
 
 std::tuple<std::string, std::string> GetFullPackageNames(const ImportSpec& import)
@@ -409,6 +438,13 @@ bool LSPCompilerInstance::CompileAfterParse(
     if (HasSourceModuleNameConflict(conflict)) {
         Trace::Log("Skip semantic compilation for module with name conflict: ", conflict.moduleName);
         return false;
+    }
+    if (diag.GetErrorCount() != 0) {
+        for (auto package : GetSourcePackages()) {
+            for (auto &file : package->files) {
+                RecoverIncompleteMacroMembers(*file);
+            }
+        }
     }
     macroExpandSuccess = MacroExpand();
     (void)Sema();
