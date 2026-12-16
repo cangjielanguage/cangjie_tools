@@ -122,43 +122,136 @@ std::string GetInterpolationThisPrefix(const std::vector<Token> &tokens, size_t 
     return "this." + member.Value().substr(0, static_cast<size_t>(pos.column - member.Begin().column));
 }
 
+int FindInterpolationDot(const std::vector<Token> &tokens, const Position &pos)
+{
+    int dotIdx = -1;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const auto &nt = tokens[i];
+        if (nt.kind != TokenKind::DOT) { continue; }
+        if (nt.Begin() > pos) { break; }
+        dotIdx = static_cast<int>(i);
+        if (nt.Begin() == pos) { break; }
+    }
+    return dotIdx;
+}
+
+std::string GetTokenTextAtCursor(const Token &token, const Position &cur)
+{
+    std::string value = token.Value();
+    if (cur <= token.Begin()) {
+        return {};
+    }
+    if (token.End() > cur) {
+        // Column differences are byte offsets only on the token's starting line.
+        if (cur.line != token.Begin().line) {
+            return {};
+        }
+        int offset = std::max(0, cur.column - token.Begin().column);
+        value = value.substr(0, std::min(static_cast<size_t>(offset), value.size()));
+    }
+    return value;
+}
+
+int FindMatchingLeftParen(const std::vector<Token> &tokens, int index)
+{
+    int depth = 1;
+    while (--index >= 0) {
+        if (tokens[index].kind == TokenKind::RPAREN) {
+            ++depth;
+        } else if (tokens[index].kind == TokenKind::LPAREN) {
+            --depth;
+        }
+        if (depth == 0) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+int FindInterpolationChainStart(const std::vector<Token> &newTokens, int dotIdx)
+{
+    int chainStart = -1;
+    int i = dotIdx - 1;
+    while (i >= 0) {
+        const auto &tk = newTokens[i];
+        if (tk.kind == TokenKind::RPAREN) {
+            i = FindMatchingLeftParen(newTokens, i);
+            if (i < 0) {
+                break;
+            }
+            chainStart = i--;
+            continue;
+        }
+        if (tk.kind == TokenKind::IDENTIFIER || tk.kind == TokenKind::DOT || tk.kind == TokenKind::THIS) {
+            chainStart = i--;
+            continue;
+        }
+        break;
+    }
+    return chainStart;
+}
+
+std::string GetInterpolationChainPrefix(const std::vector<Token> &newTokens, Position &pos)
+{
+    int dotIdx = FindInterpolationDot(newTokens, pos);
+    int chainStart = FindInterpolationChainStart(newTokens, dotIdx);
+    if (chainStart < 0) {
+        return {};
+    }
+    std::string text;
+    for (int j = chainStart; j <= dotIdx; ++j) {
+        text += newTokens[j].Value();
+    }
+    const auto &dot = newTokens[dotIdx];
+    if (pos == dot.Begin() || pos == dot.End()) {
+        pos.column = dot.End().column;
+        return text;
+    }
+    auto memberIdx = static_cast<size_t>(dotIdx + 1);
+    if (memberIdx >= newTokens.size()) {
+        return {};
+    }
+    const auto &member = newTokens[memberIdx];
+    if (member.kind == TokenKind::IDENTIFIER && member.Begin() == dot.End() &&
+        member.Begin() <= pos && pos <= member.End()) {
+        return text + GetTokenTextAtCursor(member, pos);
+    }
+    return {};
+}
+
+std::string GetInterpolationPlainPrefix(const std::vector<Token> &newTokens, const Position &pos)
+{
+    std::string plainRun;
+    for (size_t i = 0; i < newTokens.size(); ++i) {
+        const auto &nt = newTokens[i];
+        if (nt.Begin() > pos) { break; }
+        std::string v = GetTokenTextAtCursor(nt, pos);
+        if (nt.kind == TokenKind::IDENTIFIER || nt.kind == TokenKind::DOT) {
+            plainRun += v;
+        } else {
+            plainRun.clear();
+        }
+        if (nt.End() >= pos) { break; }
+    }
+    return plainRun;
+}
+
 std::string GetInterpolationPrefix(const ark::ArkAST &input, const StringPart &str, Position &pos)
 {
-    std::string interpolation = "${";
+    const std::string interpolation = "${";
     size_t size = interpolation.size();
-    Position exprPos = {str.begin.line, str.begin.column + static_cast<int>(interpolation.size())};
+    Position exprPos = {str.begin.line, str.begin.column + static_cast<int>(size)};
     std::string value = str.value.substr(size, str.value.length() - size - 1);
-    Lexer lexer = Lexer(value, input.packageInstance->diag, *input.sourceManager, exprPos);
-    auto newTokens = lexer.GetTokens();
-    std::vector<Token> tokenV;
-    for (size_t i = 0; i < newTokens.size(); i ++) {
-        auto thisPrefix = GetInterpolationThisPrefix(newTokens, i, pos);
+    Lexer lexer(value, input.packageInstance->diag, *input.sourceManager, exprPos);
+    auto tokens = lexer.GetTokens();
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        auto thisPrefix = GetInterpolationThisPrefix(tokens, i, pos);
         if (!thisPrefix.empty()) {
             return thisPrefix;
         }
-        const auto &nt = newTokens[i];
-        bool isValidTy = nt.kind == TokenKind::IDENTIFIER || nt.kind == TokenKind::DOT;
-        if (isValidTy) {
-            tokenV.push_back(nt);
-        } else {
-            tokenV.clear();
-        }
-        if (nt.Begin() == pos && nt.kind == TokenKind::DOT) {
-            pos.column = pos.column + 1;
-            break;
-        }
-        if (nt.End() == pos) {
-            if (i + 1 < newTokens.size() - 1 && newTokens[i + 1].kind == TokenKind::DOT) {
-                tokenV.push_back(newTokens[i + 1]);
-                pos.column = pos.column + 1;
-            }
-            break;
-        }
     }
-    std::string newPrefix;
-    std::for_each(tokenV.begin(), tokenV.end(), [&newPrefix](Token t) { newPrefix += t.Value(); });
-    std::cerr << "newPrefix is " << newPrefix << std::endl;
-    return newPrefix;
+    auto chainPrefix = GetInterpolationChainPrefix(tokens, pos);
+    return chainPrefix.empty() ? GetInterpolationPlainPrefix(tokens, pos) : chainPrefix;
 }
 }
 
