@@ -6,6 +6,7 @@
 
 #include "StdioTransport.h"
 #include "../languageserver/capabilities/shutdown/Shutdown.h"
+#include "../languageserver/logger/CrashReporter.h"
 #include "../languageserver/logger/Logger.h"
 
 namespace ark {
@@ -52,22 +53,20 @@ void StdioTransport::Reply(nlohmann::json id, ValueOrError result)
 LSPRet StdioTransport::Loop(MessageHandler &handler)
 {
     Logger &logger = Logger::Instance();
-    std::stringstream log;
     while (!feof(pFileIn)) {
         auto json = ReadRawMessage();
         if (!json.empty()) {
-            CleanAndLog(log, "receive message body:" + json);
-            logger.LogMessage(MessageType::MSG_INFO, log.str());
-            logger.CollectMessageInfo(logger.LogInfo(MessageType::MSG_INFO, json));
+            // JSON-RPC payloads can contain entire unsaved documents, even in error replies.
+            CrashReporter::RecordMessageSize(json.size());
+            logger.LogMessage(MessageType::MSG_INFO, "Received RPC bytes: " + std::to_string(json.size()));
             nlohmann::json doc;
 #ifndef NO_EXCEPTIONS
             try {
 #endif
                 doc = nlohmann::json::parse(json);
 #ifndef NO_EXCEPTIONS
-            } catch (nlohmann::detail::parse_error &errs) {
-                CleanAndLog(log, errs.what());
-                logger.LogMessage(MessageType::MSG_WARNING, log.str());
+            } catch (const nlohmann::detail::parse_error &err) {
+                logger.LogMessage(MessageType::MSG_WARNING, "Invalid JSON at byte " + std::to_string(err.byte));
                 continue;
             }
 #endif
@@ -82,15 +81,11 @@ LSPRet StdioTransport::Loop(MessageHandler &handler)
 
 void StdioTransport::SendMsg(const nlohmann::json &message)
 {
-    std::stringstream log;
-    std::ostringstream os;
-    // "-1", no indentation format
-    os << message.dump(-1, ' ', false, nlohmann::json::error_handler_t::ignore);
+    const auto body = message.dump(-1, ' ', false, nlohmann::json::error_handler_t::ignore);
     (void)fprintf(pFileOut, "Content-Length: %zu%s%s",
-        os.str().size(), MessageHeaderEndOfLine::GetEol().c_str(), os.str().c_str());
+        body.size(), MessageHeaderEndOfLine::GetEol().c_str(), body.c_str());
     (void)fflush(pFileOut);
-    CleanAndLog(log, "send message body:" + os.str());
-    Logger::Instance().LogMessage(MessageType::MSG_INFO, log.str());
+    Logger::Instance().LogMessage(MessageType::MSG_INFO, "Sent RPC bytes: " + std::to_string(body.size()));
 }
 
 std::string StdioTransport::ReadRawMessage()
@@ -249,9 +244,7 @@ LSPRet StdioTransport::HandleMessage(nlohmann::json message, MessageHandler &han
         return handler.OnCall(method, std::move(params), std::move(id));
     }
     if (id.is_null()) {
-        std::stringstream log;
-        log << "No method and no response ID, message: " << message;
-        logger.LogMessage(MessageType::MSG_WARNING, log.str());
+        logger.LogMessage(MessageType::MSG_WARNING, "No method and no response ID.");
         return LSPRet::ERR_JSON;
     }
     // reply

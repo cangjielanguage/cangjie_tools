@@ -13,10 +13,6 @@
 #include "../common/FileStore.h"
 
 namespace ark {
-std::queue<std::string> Logger::messageQueue;
-const int Logger::messageQueueSize = 50;
-std::unordered_map<std::thread::id, std::vector<ark::KernelLog>> Logger::kernelLog;
-std::mutex Logger::logMtx;
 std::string Logger::pathBuf;
 bool Logger::enableLog = false;
 
@@ -113,44 +109,6 @@ void CleanAndLog(std::stringstream &log, const std::string &str)
     log.clear();
     log.str("");
     log << str;
-}
-
-void Logger::CollectMessageInfo(const std::string &message)
-{
-    if (messageQueue.size() >= Logger::messageQueueSize) {
-        messageQueue.pop();
-    }
-    messageQueue.push(message);
-}
-
-void Logger::CollectKernelLog(const std::thread::id &threadId, const std::string &funcName,
-                              const std::string &state)
-{
-    std::unique_lock<std::mutex> lock(logMtx);
-    std::stringstream time;
-    auto newTime = std::chrono::system_clock::now();
-    auto t = std::chrono::system_clock::to_time_t(newTime);
-    struct tm localTime {};
-    GetLocalTime(&t, localTime);
-    time << std::put_time(&localTime, "%Y-%m-%d %X ");
-    auto durationInMS =
-        std::chrono::duration_cast<std::chrono::milliseconds>(newTime.time_since_epoch());
-    time << durationInMS.count();
-
-    KernelLog logInfo = {time.str(), funcName, state};
-    if (kernelLog.find(threadId) == kernelLog.end()) {
-        kernelLog[threadId] = std::vector<ark::KernelLog>();
-    }
-    kernelLog[threadId].push_back(logInfo);
-}
-
-void Logger::CleanKernelLog(const std::thread::id &threadId)
-{
-    std::unique_lock<std::mutex> lock(logMtx);
-    if (kernelLog.find(threadId) == kernelLog.end()) {
-        return;
-    }
-    (void)kernelLog.erase(threadId);
 }
 
 void Logger::InitLogQueue()

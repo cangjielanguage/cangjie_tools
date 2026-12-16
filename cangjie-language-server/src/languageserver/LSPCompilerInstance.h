@@ -19,13 +19,14 @@
 #include "capabilities/diagnostic/LSPDiagObserver.h"
 #include "common/multiModule/ModuleManager.h"
 #include "index/SymbolCollector.h"
+#include "logger/CrashReporter.h"
 #include "logger/Logger.h"
 
 namespace Cangjie {
 template <typename Func, typename... Args>
 bool ExecuteCompilerApi(const std::string &name, Func func, Args &&...args)
 {
-    ark::Logger::Instance().CollectKernelLog(std::this_thread::get_id(), name, "start");
+    ark::CrashReporter::RecordCompilerEvent(name, true);
 #ifndef NO_EXCEPTIONS
     try {
 #endif
@@ -43,7 +44,7 @@ bool ExecuteCompilerApi(const std::string &name, Func func, Args &&...args)
         return false;
     }
 #endif
-    ark::Logger::Instance().CollectKernelLog(std::this_thread::get_id(), name, "end");
+    ark::CrashReporter::RecordCompilerEvent(name, false);
     return true;
 }
 

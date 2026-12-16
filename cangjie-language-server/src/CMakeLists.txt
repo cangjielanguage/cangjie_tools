@@ -133,6 +133,10 @@ elseif (COMPILER_TYPE MATCHES "Ninja")    #Compiling Using the ninja
     include_directories(${CANGJIE_INCLUDE_DIR})
     link_directories(${CANGJIE_LIB_DIR})
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CROSS_WINDOWS)
+        # Preserve frame chains for the allocation-free crash reporter.
+        add_compile_options(-fno-omit-frame-pointer)
+    endif()
     add_subdirectory(languageserver)
     add_subdirectory(json-rpc)
     add_executable(LSPServer launcher/main.cpp)

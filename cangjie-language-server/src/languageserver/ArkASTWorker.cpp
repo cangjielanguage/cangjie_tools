@@ -230,7 +230,6 @@ std::function<void()> ArkASTWorker::CreateASTTask(const std::string &name, const
             std::unique_lock<std::mutex> lock(editMutex);
             curOnEditName = this->onEditName;
         }
-        Logger::Instance().CleanKernelLog(std::this_thread::get_id());
         if (name == "SemanticTokens") {
             PublishSemanticTokenDiagnostics(file, inputs.version, ast);
         }
@@ -301,7 +300,6 @@ bool ArkASTWorker::ParseAndInvokeWithASTCache(const std::string &name,
     this->callback->UpdateDocNeedReparse(file, inputs.version, needReParser);
     CompilerCangjieProject::GetInstance()->ParseOneFile(
         file, this->callback->GetContentsByFile(file), pos, name);
-    Logger::Instance().CleanKernelLog(std::this_thread::get_id());
     ArkAST *ast = CompilerCangjieProject::GetInstance()->GetParseArkAST(name, file);
     if (!ast) { return false; }
     {

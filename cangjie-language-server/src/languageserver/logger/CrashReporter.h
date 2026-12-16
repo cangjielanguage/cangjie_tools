@@ -7,20 +7,15 @@
 #ifndef LSPSERVER_CRASHREPORTER_H
 #define LSPSERVER_CRASHREPORTER_H
 
-#ifdef __linux__
-#include <execinfo.h>
-#endif
-#include <csignal>
+#include <cstddef>
+#include <string>
 
 namespace ark {
 class CrashReporter {
 public:
-#ifdef __linux__
-    static void SignalHandler(int sig);
-#endif
     static void RegisterHandlers();
-
-private:
+    static void RecordMessageSize(size_t bytes);
+    static void RecordCompilerEvent(const std::string &name, bool started);
 };
 } // namespace ark
 
