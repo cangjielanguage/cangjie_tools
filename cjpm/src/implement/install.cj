@@ -170,7 +170,7 @@ func isSkipBuild(installConfig: InstallConfig): Bool {
         COMMON_INFO.moduleVersionMap.add(tomlInfo.pkg.name, tomlInfo.pkg.version)
     } else {
         if (!checkForWorkspace(installConfig.globalConfig.rootPath, tomlInfo, installConfig.memberModule,
-            isDebug: installConfig.debug)) {
+            options: WorkspaceCheckOptions(isDebug: installConfig.debug))) {
             return false
         }
         for (member in COMMON_INFO.buildMembers) {
