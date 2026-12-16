@@ -259,7 +259,15 @@ bool Heap::DumpHeap()
         fprintf(stderr, "error: Invalid path of %s.\n", softLinkPath.c_str());
         return false;
     }
-    while (stat(data.c_str(), &sb) != 0 && errno == ENOENT) {
+    while (stat(data.c_str(), &sb) != 0) {
+        if (errno != ENOENT) {
+            fprintf(stderr, "error: Cannot inspect heap dump file '%s' (%d).\n", data.c_str(), errno);
+            return false;
+        }
+        if (kill(m_cfg.pid, 0) < 0 && errno == ESRCH) {
+            fprintf(stderr, "error: Target process exited before producing heap dump.\n");
+            return false;
+        }
         sleep(1);
     }
 
