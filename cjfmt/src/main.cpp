@@ -36,9 +36,9 @@ const std::string DELIMITER = "/";
 
 int FmtFile(const std::string& fmtFilePath, const std::string& fileOutputPath, const Region region)
 {
-    std::string source, rawCode;
-    if (!FormatFile(rawCode, fmtFilePath, source, region)) {
-        source = rawCode;
+    auto source = FormatFile(fmtFilePath, region);
+    if (!source) {
+        return ERR;
     }
 
     std::ofstream outStream(fileOutputPath, std::ios::out | std::ios::binary);
@@ -46,8 +46,8 @@ int FmtFile(const std::string& fmtFilePath, const std::string& fileOutputPath, c
         Errorln("Create target file error!");
         return ERR;
     }
-    auto length = source.size();
-    (void)outStream.write(source.data(), static_cast<long>(length));
+    auto length = source->size();
+    (void)outStream.write(source->data(), static_cast<long>(length));
     outStream.close();
     return OK;
 }

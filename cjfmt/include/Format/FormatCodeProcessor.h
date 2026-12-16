@@ -55,9 +55,11 @@ int FmtDir(const std::string& fmtDirPath, const std::string& dirOutputPath);
 std::optional<FormatResult> FormatTextWithEdits(
     const std::string& rawCode, const std::string& filepath, Region regionToFormat);
 std::optional<std::string> FormatText(const std::string& rawCode, const std::string& filepath, Region regionToFormat);
-bool FormatFile(std::string& rawCode, const std::string& filepath, std::string& sourceFormat, Region regionToFormat);
+// A value contains formatted text or the complete original bytes after a parse failure.
+// An input I/O error returns nullopt.
+std::optional<std::string> FormatFile(const std::string& filepath, Region regionToFormat);
 bool HasEnding(std::string const& fullString, std::string const& ending);
-void TraveDepthLimitedDirs(
+bool TraveDepthLimitedDirs(
     const std::string& path, std::map<std::string, std::string>& fileMap, int depth, const int maxDepth);
 std::string GetTargetName(
     const std::string& file, const std::string& fileName, const std::string& fmtDirPath, const std::string& outPath);
