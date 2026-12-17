@@ -41,20 +41,26 @@ public func doClean(rootPath: String, cmdDir: String, isDebug: Bool): Bool {
         return false
     }
     let configScriptFileDir = getConfigScriptFileDir(rootPath, tomlInfo) ?? return false
-    let scriptDir = getScriptDirectory(BUILD_SCRIPT_DIR, rootPath, configScriptFileDir, false) ?? return false
-
-    if (checkParentDir(getCanonicalPath(scriptDir), getCanonicalPath(rootPath))) {
+    let base = getScriptDirectory(DIR_CURRENT, rootPath, configScriptFileDir, false) ?? return false
+    let root = getCanonicalPath(rootPath)
+    if (base != root && checkParentDir(base, root)) {
         eprintln("Error: cannot clean script directory which contains current directory, " +
             "please check related configuration")
         return false
     }
 
-    var cleanScriptDir: String = scriptDir
-    if (isDebug) {
-        cleanScriptDir = Path(cleanScriptDir).join(DEBUG).toString()
-    }
-    if (!deleteDirectory(cleanScriptDir)) {
-        return false
+    // Match makeScriptConfigByToml. Only the cache below script-dir belongs to cjpm.
+    if (directoryExists(base)) {
+        let cache = Path(base).join(BUILD_SCRIPT_DIR)
+        let output = if (isDebug) { cache.join(DEBUG) } else { cache }
+        let path = output.toString()
+        if (directoryExists(path) && getCanonicalPath(path) != path) {
+            eprintln("Error: refusing to clean redirected script cache '${path}'")
+            return false
+        }
+        if (!deleteDirectory(path)) {
+            return false
+        }
     }
 
     return cleanCov(rootPath)
