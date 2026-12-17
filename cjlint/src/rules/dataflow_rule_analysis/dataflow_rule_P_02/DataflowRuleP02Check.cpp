@@ -5,6 +5,8 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "DataflowRuleP02Check.h"
+#include <tuple>
+#include <unordered_set>
 #include "cangjie/AST/Match.h"
 #include "cangjie/CHIR/IR/Package.h"
 #include "cangjie/CHIR/Utils/Visitor/Visitor.h"
@@ -42,35 +44,32 @@ static bool IsNotLetGlobalVar(const CHIR::Load *load)
     return !location->TestAttr(Attribute::READONLY);
 }
 
+DataflowRuleP02Check::MemberVarInChain DataflowRuleP02Check::GetAccessedMember(const CHIR::Value *value)
+{
+    auto expr = StaticCast<CHIR::LocalVar *>(value)->GetExpr();
+    if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
+        return GetMemberVarInChain<CHIR::GetElementRef>(StaticCast<CHIR::GetElementRef *>(expr));
+    }
+    if (expr->GetExprKind() == CHIR::ExprKind::STORE_ELEMENT_REF) {
+        return GetMemberVarInChain<CHIR::StoreElementRef>(StaticCast<CHIR::StoreElementRef *>(expr));
+    }
+    if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
+        return GetMemberVarInChain(expr);
+    }
+    return {};
+}
+
 void DataflowRuleP02Check::AddElementToSet(const CHIR::Value *value)
 {
     if (!value->IsLocalVar()) {
         varStoreInSpawn.insert(value);
         return;
     }
-    auto localVar = StaticCast<CHIR::LocalVar *>(value);
-    auto expr = localVar->GetExpr();
-    if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-        auto getElementRef = StaticCast<CHIR::GetElementRef *>(expr);
-        auto memberInChain = GetMemberVarInChain<CHIR::GetElementRef>(getElementRef);
-        varInChainStoreInSpawn.insert(memberInChain);
-    }
-    if (expr->GetExprKind() == CHIR::ExprKind::STORE_ELEMENT_REF) {
-        auto storeElementRef = StaticCast<CHIR::StoreElementRef *>(expr);
-        auto memberInChain = GetMemberVarInChain<CHIR::StoreElementRef>(storeElementRef);
-        varInChainStoreInSpawn.insert(memberInChain);
-    }
-    if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
-        auto memberInChain = GetMemberVarInChain(expr);
-        varInChainStoreInSpawn.insert(memberInChain);
-    }
-    if (expr->GetExprKind() == CHIR::ExprKind::STORE_ELEMENT_REF) {
-        auto storeElementRef = StaticCast<CHIR::StoreElementRef *>(expr);
-        auto memberInChain = GetMemberVarInChain<CHIR::StoreElementRef>(storeElementRef);
-        varInChainStoreInSpawn.insert(memberInChain);
+    auto member = GetAccessedMember(value);
+    if (!member.path.empty()) {
+        varInChainStoreInSpawn.insert(member);
     }
 }
-
 
 template <typename T>
 static void AddElementToMapWithMutexHelper(std::map<T, std::map<CHIR::Value*, std::set<Cangjie::Position>>>& varMap,
@@ -97,53 +96,29 @@ static void AddElementToMapWithoutMutexHelper(
 }
 
 void DataflowRuleP02Check::AddElementToMap(
-    const CHIR::Value *value, Cangjie::Position pos, bool withLock)
+    const CHIR::Value *value, Cangjie::Position pos, const LockState &lock)
 {
-    if (withLock) {
-        auto mutex = mutexLock;
-        if (!value->IsLocalVar()) {
-            AddElementToMapWithMutexHelper<const CHIR::Value *>(varWithDiffLock, value, mutex, pos);
-            return;
+    // A lock was acquired, but its identity is unavailable for comparison.
+    if (lock.held && !lock.mutex) {
+        return;
+    }
+    if (!value->IsLocalVar()) {
+        if (lock.held) {
+            AddElementToMapWithMutexHelper(varWithDiffLock, value, lock.mutex, pos);
+        } else {
+            AddElementToMapWithoutMutexHelper(varWithoutLock, value, pos);
         }
-        auto localVar = StaticCast<CHIR::LocalVar *>(value);
-        auto expr = localVar->GetExpr();
-        if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-            auto getElementRef = StaticCast<CHIR::GetElementRef *>(expr);
-            auto memberInChain = GetMemberVarInChain<CHIR::GetElementRef>(getElementRef);
-            AddElementToMapWithMutexHelper<MemberVarInChain>(varInChainWithDiffLock, memberInChain, mutex, pos);
-            return;
-        }
-        if (expr->GetExprKind() == CHIR::ExprKind::STORE_ELEMENT_REF) {
-            auto storeElementRef = StaticCast<CHIR::StoreElementRef *>(expr);
-            auto memberInChain = GetMemberVarInChain<CHIR::StoreElementRef>(storeElementRef);
-            AddElementToMapWithMutexHelper<MemberVarInChain>(varInChainWithDiffLock, memberInChain, mutex, pos);
-        }
-        if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
-            auto memberInChain = GetMemberVarInChain(expr);
-            AddElementToMapWithMutexHelper<MemberVarInChain>(varInChainWithDiffLock, memberInChain, mutex, pos);
-        }
-    } else {
-        if (!value->IsLocalVar()) {
-            AddElementToMapWithoutMutexHelper<const CHIR::Value *>(varWithoutLock, value, pos);
-            return;
-        }
-        auto localVar = StaticCast<CHIR::LocalVar *>(value);
-        auto expr = localVar->GetExpr();
-        if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-            auto getElementRef = StaticCast<CHIR::GetElementRef *>(expr);
-            auto memberInChain = GetMemberVarInChain<CHIR::GetElementRef>(getElementRef);
-            AddElementToMapWithoutMutexHelper<MemberVarInChain>(varInChainWithoutLock, memberInChain, pos);
-            return;
-        }
-        if (expr->GetExprKind() == CHIR::ExprKind::STORE_ELEMENT_REF) {
-            auto storeElementRef = StaticCast<CHIR::StoreElementRef *>(expr);
-            auto memberInChain = GetMemberVarInChain<CHIR::StoreElementRef>(storeElementRef);
-            AddElementToMapWithoutMutexHelper<MemberVarInChain>(varInChainWithoutLock, memberInChain, pos);
-        }
-        if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
-            auto memberInChain = GetMemberVarInChain(expr);
-            AddElementToMapWithoutMutexHelper<MemberVarInChain>(varInChainWithoutLock, memberInChain, pos);
-        }
+        return;
+    }
+    auto member = GetAccessedMember(value);
+    if (member.path.empty()) {
+        return;
+    }
+    if (!lock.held) {
+        // A partial path still identifies an unprotected access at this position.
+        AddElementToMapWithoutMutexHelper(varInChainWithoutLock, member, pos);
+    } else if (member.base) {
+        AddElementToMapWithMutexHelper(varInChainWithDiffLock, member, lock.mutex, pos);
     }
 }
 
@@ -185,99 +160,106 @@ static CHIR::Type *GetPathInChain(const CHIR::Type *ty, size_t index, std::strin
     return nullptr;
 }
 
-static std::string GetPathStr(const CHIR::Value *base, const std::vector<uint64_t> &path)
+static std::string GetPathStr(const CHIR::Value *base, const std::vector<uint64_t> &path, std::string prefix)
 {
-    std::string pathStr = base->GetSrcCodeIdentifier();
     auto baseTy = base->GetType();
     for (auto i : path) {
-        baseTy = GetPathInChain(baseTy, i, pathStr);
+        if (!baseTy) {
+            break;
+        }
+        baseTy = GetPathInChain(baseTy, i, prefix);
     }
-    return pathStr;
+    return prefix;
 }
 
 template <typename T>
 DataflowRuleP02Check::MemberVarInChain DataflowRuleP02Check::GetMemberVarInChain(const T* getElementRef)
 {
     auto base = getElementRef->GetBase();
-    auto path = getElementRef->GetPath();
-    if (!base->IsLocalVar()) {
-        std::string str = base->GetSrcCodeIdentifier();
-        auto baseTy = base->GetType();
-        for (auto i : path) {
-            baseTy = GetPathInChain(baseTy, i, str);
+    auto path = &getElementRef->GetPath();
+    std::vector<std::string> suffixes;
+    MemberVarInChain result;
+    std::unordered_set<CHIR::Value*> visited;
+    while (base) {
+        if (!visited.insert(base).second) {
+            return {};
         }
-        return MemberVarInChain(base, str);
+        if (!base->IsLocalVar()) {
+            result = {base, GetPathStr(base, *path, base->GetSrcCodeIdentifier())};
+            break;
+        }
+        auto localVar = StaticCast<CHIR::LocalVar *>(base);
+        if (auto debug = localVar->GetDebugExpr()) {
+            result = {base, GetPathStr(base, *path, debug->GetSrcCodeIdentifier())};
+            break;
+        }
+        auto expr = localVar->GetExpr();
+        if (!expr || expr->GetExprKind() != CHIR::ExprKind::LOAD) {
+            break;
+        }
+        auto location = StaticCast<CHIR::Load *>(expr)->GetLocation();
+        if (!location->IsLocalVar()) {
+            result = {base, GetPathStr(location, *path, location->GetSrcCodeIdentifier())};
+            break;
+        }
+        auto parent = StaticCast<CHIR::LocalVar *>(location)->GetExpr();
+        if (!parent || parent->GetExprKind() != CHIR::ExprKind::GET_ELEMENT_REF) {
+            break;
+        }
+        suffixes.push_back(GetPathStr(location, *path, ""));
+        auto ref = StaticCast<CHIR::GetElementRef *>(parent);
+        base = ref->GetBase();
+        path = &ref->GetPath();
     }
-    auto localVar = StaticCast<CHIR::LocalVar *>(base);
-    auto debugForLocalVar = localVar->GetDebugExpr();
-    if (debugForLocalVar) {
-        auto str = debugForLocalVar->GetSrcCodeIdentifier();
-        auto baseTy = localVar->GetType();
-        for (auto i : path) {
-            baseTy = GetPathInChain(baseTy, i, str);
-        }
-        return MemberVarInChain(localVar, str);
+    // The path is collected from the leaf to the root.
+    for (auto it = suffixes.rbegin(); it != suffixes.rend(); ++it) {
+        result.path += *it;
     }
-    auto expr = localVar->GetExpr();
-    if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
-        auto load = StaticCast<CHIR::Load *>(expr);
-        auto value = load->GetLocation();
-        auto baseTy = value->GetType();
-        if (!value->IsLocalVar()) {
-            std::string str = value->GetSrcCodeIdentifier();
-            for (auto i : path) {
-                baseTy = GetPathInChain(baseTy, i, str);
-            }
-            return MemberVarInChain(base, str);
-        }
-        auto newLocalVar = StaticCast<CHIR::LocalVar *>(value);
-        auto newexpr = newLocalVar->GetExpr();
-        if (newexpr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-            auto newGetElementRef = StaticCast<CHIR::GetElementRef *>(newexpr);
-            auto memberVarInChain = GetMemberVarInChain<CHIR::GetElementRef>(newGetElementRef);
-            auto &str = memberVarInChain.path;
-            for (auto i : path) {
-                baseTy = GetPathInChain(baseTy, i, str);
-            }
-            return memberVarInChain;
-        }
-    }
-    return MemberVarInChain(nullptr, "");
+    return result;
 }
 
 DataflowRuleP02Check::MemberVarInChain DataflowRuleP02Check::GetMemberVarInChain(
     CHIR::Expression *expr)
 {
-    if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-        auto getElementRef = StaticCast<CHIR::GetElementRef *>(expr);
-        return GetMemberVarInChain<CHIR::GetElementRef>(getElementRef);
-    }
-    if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
-        auto field = StaticCast<CHIR::Field *>(expr);
-        auto base = field->GetBase();
-        if (base->IsLocalVar()) {
-            auto localVar = StaticCast<CHIR::LocalVar *>(base);
-            auto memberVarInChain = GetMemberVarInChain(localVar->GetExpr());
-            memberVarInChain.path += GetPathStr(localVar, field->GetPath());
-            return memberVarInChain;
+    std::vector<std::string> suffixes;
+    MemberVarInChain result;
+    std::unordered_set<CHIR::Expression*> visited;
+    CHIR::GetElementRef *ref = nullptr;
+    while (expr) {
+        if (!visited.insert(expr).second) {
+            return {};
+        }
+        if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
+            ref = StaticCast<CHIR::GetElementRef *>(expr);
+            break;
+        }
+        CHIR::Value *base = nullptr;
+        if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
+            auto field = StaticCast<CHIR::Field *>(expr);
+            base = field->GetBase();
+            suffixes.push_back(GetPathStr(base, field->GetPath(), base->GetSrcCodeIdentifier()));
+        } else if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
+            base = StaticCast<CHIR::Load *>(expr)->GetLocation();
         } else {
-            auto pathStr = GetPathStr(base, field->GetPath());
-            return MemberVarInChain(base, pathStr);
+            result.base = expr->GetResult();
+            break;
+        }
+        if (!base->IsLocalVar()) {
+            result.base = base;
+            break;
+        }
+        expr = StaticCast<CHIR::LocalVar *>(base)->GetExpr();
+    }
+    if (ref) {
+        result = GetMemberVarInChain<CHIR::GetElementRef>(ref);
+        if (!result.base) {
+            return {};
         }
     }
-    if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
-        auto load = StaticCast<CHIR::Load *>(expr);
-        auto base = load->GetLocation();
-        if (base->IsLocalVar()) {
-            auto localVar = StaticCast<CHIR::LocalVar *>(base);
-            auto memberVarInChain = GetMemberVarInChain(localVar->GetExpr());
-            return memberVarInChain;
-        } else {
-            auto pathStr = "";
-            return MemberVarInChain(base, pathStr);
-        }
+    for (auto it = suffixes.rbegin(); it != suffixes.rend(); ++it) {
+        result.path += *it;
     }
-    return MemberVarInChain(expr->GetResult(), "");
+    return result;
 }
 
 static bool IsGlobalOrMemberVarInChain(const CHIR::Value *value)
@@ -294,7 +276,7 @@ static bool IsGlobalOrMemberVarInChain(const CHIR::Value *value)
 }
 
 void DataflowRuleP02Check::CheckNonTerminal(
-    const CHIR::Expression *expr, bool &isLock)
+    const CHIR::Expression *expr, LockState &mutexLock)
 {
     switch (expr->GetExprKind()) {
         case CHIR::ExprKind::STORE: {
@@ -302,7 +284,7 @@ void DataflowRuleP02Check::CheckNonTerminal(
             auto value = store->GetLocation();
             AddElementToSet(value);
             if (!IsReturnStore(store)) {
-                AddElementToMap(value, CommonFunc::GetCodePosition(store).first, isLock);
+                AddElementToMap(value, CommonFunc::GetCodePosition(store).first, mutexLock);
             }
             return;
         }
@@ -310,7 +292,7 @@ void DataflowRuleP02Check::CheckNonTerminal(
             auto storeElementRef = StaticCast<CHIR::StoreElementRef *>(expr);
             auto value = storeElementRef->GetResult();
             AddElementToSet(value);
-            AddElementToMap(value, CommonFunc::GetCodePosition(storeElementRef).first, isLock);
+            AddElementToMap(value, CommonFunc::GetCodePosition(storeElementRef).first, mutexLock);
             return;
         }
         case CHIR::ExprKind::LOAD: {
@@ -334,7 +316,7 @@ void DataflowRuleP02Check::CheckNonTerminal(
                 ? CommonFunc::GetCodePosition(load)
                 : CommonFunc::GetCodePosition(value);
             if (IsGlobalOrMemberVarInChain(value) && !IsMtxLoad(load) && IsNotLetGlobalVar(load)) {
-                AddElementToMap(value, pos.first, isLock);
+                AddElementToMap(value, pos.first, mutexLock);
             }
             return;
         }
@@ -342,53 +324,52 @@ void DataflowRuleP02Check::CheckNonTerminal(
             CheckSpawnClosure(StaticCast<const CHIR::Lambda*>(expr));
             return;
         }
-        case CHIR::ExprKind::INVOKE: {
-            auto invoke = StaticCast<CHIR::Invoke *>(expr);
-            if (invoke->GetMethodName() == "lock" &&
-                CommonFunc::PrintType(invoke->GetMethodType()) == "(Lock)->Unit") {
-                auto closureMutex = GetClosureMutex(invoke);
-                if (closureMutex->IsLocalVar()) {
-                    auto localVar = StaticCast<CHIR::LocalVar *>(closureMutex);
-                    mutexLock = GetMemberVarInChain(localVar->GetExpr()).base;
-                } else {
-                    mutexLock = closureMutex;
-                }
-                isLock = true;
-                return;
-            }
-            if (invoke->GetMethodName() == "unlock" &&
-                CommonFunc::PrintType(invoke->GetMethodType()) == "(Lock)->Unit") {
-                isLock = false;
-                mutexLock = nullptr;
-                return;
-            }
+        case CHIR::ExprKind::INVOKE:
+            UpdateMutexLock(StaticCast<CHIR::Invoke *>(expr), mutexLock);
             return;
-        }
         default:
             return;
     }
 }
 
+void DataflowRuleP02Check::UpdateMutexLock(const CHIR::Invoke *invoke, LockState &mutexLock)
+{
+    auto name = invoke->GetMethodName();
+    if ((name != "lock" && name != "unlock") || CommonFunc::PrintType(invoke->GetMethodType()) != "(Lock)->Unit") {
+        return;
+    }
+    if (name == "unlock") {
+        mutexLock = {};
+        return;
+    }
+    auto mutex = GetClosureMutex(invoke);
+    if (mutex && mutex->IsLocalVar()) {
+        auto lockExpr = StaticCast<CHIR::LocalVar *>(mutex)->GetExpr();
+        mutex = lockExpr ? GetMemberVarInChain(lockExpr).base : nullptr;
+    }
+    mutexLock = {true, mutex};
+}
+
 void DataflowRuleP02Check::CheckSpawnClosure(const CHIR::Lambda *spawnClosure)
 {
-    std::function<void(CHIR::Block *, bool, std::unordered_set<Block *>)> visitBlock =
-        [this, &visitBlock](CHIR::Block *block, bool isLock, std::unordered_set<Block *> visited) {
-            if (visited.find(block) != visited.end()) {
-                return;
+    std::vector<std::pair<CHIR::Block *, LockState>> pending{{spawnClosure->GetEntryBlock(), {}}};
+    std::set<std::tuple<CHIR::Block *, bool, CHIR::Value *>> visited;
+    while (!pending.empty()) {
+        auto [block, mutexLock] = pending.back();
+        pending.pop_back();
+        // The same block can be reached with different locks, including no lock.
+        if (!visited.emplace(block, mutexLock.held, mutexLock.mutex).second) {
+            continue;
+        }
+        for (auto expr : block->GetExpressions()) {
+            if (!expr->IsTerminator()) {
+                CheckNonTerminal(expr, mutexLock);
             }
-            visited.emplace(block);
-            for (auto expr : block->GetExpressions()) {
-                if (!expr->IsTerminator()) {
-                    CheckNonTerminal(expr, isLock);
-                } else {
-                    for (auto block : expr->GetSuccessors()) {
-                        visitBlock(block, isLock, visited);
-                    }
-                }
-            }
-        };
-    std::unordered_set<Block *> visited;
-    visitBlock(spawnClosure->GetEntryBlock(), false, visited);
+        }
+        for (auto successor : block->GetSuccessors()) {
+            pending.emplace_back(successor, mutexLock);
+        }
+    }
 }
 
 template <typename T, typename = decltype(std::declval<T>().GetCallee())>
@@ -567,7 +548,7 @@ CommonFunc::PositionPair DataflowRuleP02Check::FindPositionOfMemberVar(const Mem
 void DataflowRuleP02Check::PrintVarInChainWithDiffMutex()
 {
     for (auto it : varInChainWithDiffLock) {
-        if (it.second.size() == 1) {
+        if (!it.first.base || it.second.size() == 1) {
             continue;
         }
         std::string tips{};

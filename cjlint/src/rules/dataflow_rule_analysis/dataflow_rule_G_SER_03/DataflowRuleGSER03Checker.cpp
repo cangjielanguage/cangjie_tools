@@ -5,6 +5,7 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "DataflowRuleGSER03Checker.h"
+#include <unordered_set>
 #include "cangjie/AST/Types.h"
 #include "cangjie/CHIR/IR/Package.h"
 #include "cangjie/CHIR/Utils/Visitor/Visitor.h"
@@ -78,44 +79,37 @@ DataflowRuleGSER03Checker::TypeWithPosition DataflowRuleGSER03Checker::TypeInDes
     return std::make_pair("", std::make_pair(Cangjie::Position(), Cangjie::Position()));
 }
 
-static std::function<bool(CHIR::ClassDef*)> isSubClass = [](CHIR::ClassDef* classDef) -> bool {
-    if (classDef->GetSrcCodeIdentifier() == "Serializable" &&
-        classDef->GetPackageName() == "stdx.serialization.serialization") {
-        return true;
-    }
-    auto superClass = classDef->GetSuperClassDef();
-    if (superClass && isSubClass(superClass)) {
-        return true;
-    }
-    for (auto interface : classDef->GetImplementedInterfaceDefs()) {
-        if (isSubClass(interface)) {
-            return true;
-        }
-    }
-    const auto& extendDefs = classDef->GetExtends();
-    for (auto extendDef : extendDefs) {
-        for (auto interface : extendDef->GetImplementedInterfaceDefs()) {
-            if (isSubClass(interface)) {
-                return true;
-            }
-        }
-    }
-    return false;
-};
-
-template <typename T, typename = decltype(std::declval<T>().GetImplementedInterfaceDefs())>
-static bool IsSubClass(const T* def)
+static void AppendInterfaces(const CHIR::CustomTypeDef* def, std::vector<CHIR::ClassDef*>& pending)
 {
-    auto implementedInterfaces = def->GetImplementedInterfaceDefs();
-    if (std::any_of(implementedInterfaces.begin(), implementedInterfaces.end(), isSubClass)) {
-        return true;
+    for (auto interface : def->GetImplementedInterfaceDefs()) {
+        pending.push_back(interface);
     }
-    const auto& extendDefs = def->GetExtends();
-    for (auto extendDef : extendDefs) {
-        auto extendInterfaces = extendDef->GetImplementedInterfaceDefs();
-        if (std::any_of(extendInterfaces.begin(), extendInterfaces.end(), isSubClass)) {
+    for (auto extend : def->GetExtends()) {
+        for (auto interface : extend->GetImplementedInterfaceDefs()) {
+            pending.push_back(interface);
+        }
+    }
+}
+
+static bool IsSubClass(const CHIR::CustomTypeDef* def)
+{
+    std::vector<CHIR::ClassDef*> pending;
+    AppendInterfaces(def, pending);
+    std::unordered_set<CHIR::ClassDef*> visited;
+    while (!pending.empty()) {
+        auto current = pending.back();
+        pending.pop_back();
+        if (!current || !visited.insert(current).second) {
+            continue;
+        }
+        if (current->GetSrcCodeIdentifier() == "Serializable" &&
+            current->GetPackageName() == "stdx.serialization.serialization") {
             return true;
         }
+        if (auto super = current->GetSuperClassDef()) {
+            pending.push_back(super);
+        }
+        AppendInterfaces(current, pending);
     }
     return false;
 }
@@ -155,13 +149,13 @@ void DataflowRuleGSER03Checker::CollectClassDefWithSer(CHIR::Package& package)
 {
     for (auto classDef : package.GetClasses()) {
         // Requirement: The class must be a subclass of the Serializable interface.
-        if (IsSubClass<CHIR::ClassDef>(classDef)) {
+        if (IsSubClass(classDef)) {
             CollectSerRelatedFuncsInDef(classDef);
         }
     }
     for (auto structDef : package.GetStructs()) {
         // Requirement: The struct must be a subclass of the Serializable interface.
-        if (IsSubClass<CHIR::StructDef>(structDef)) {
+        if (IsSubClass(structDef)) {
             CollectSerRelatedFuncsInDef(structDef);
         }
     }

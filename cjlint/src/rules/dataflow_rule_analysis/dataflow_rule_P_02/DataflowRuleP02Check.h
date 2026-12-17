@@ -44,7 +44,13 @@ private:
     using VarWithDiffMutexMap = std::map<const CHIR::Value *, std::map<CHIR::Value *, std::set<Cangjie::Position>>>;
     using VarInChainWithDiffMutexMap = std::map<MemberVarInChain, std::map<CHIR::Value *,
         std::set<Cangjie::Position>>>;
-    void CheckNonTerminal(const CHIR::Expression *expr, bool &isLock);
+    struct LockState {
+        bool held = false;
+        CHIR::Value *mutex = nullptr;
+    };
+    MemberVarInChain GetAccessedMember(const CHIR::Value *value);
+    void CheckNonTerminal(const CHIR::Expression *expr, LockState &mutexLock);
+    void UpdateMutexLock(const CHIR::Invoke *invoke, LockState &mutexLock);
     void CheckSpawnClosure(const CHIR::Lambda *spawnClosure);
     VarWithMutexPosMap varWithoutLock;
     VarInChainWithMutexPosMap varInChainWithoutLock;
@@ -52,11 +58,10 @@ private:
     std::set<const CHIR::Value*> varStoreInSpawn;
     VarWithDiffMutexMap varWithDiffLock;
     VarInChainWithDiffMutexMap varInChainWithDiffLock;
-    void AddElementToMap(const CHIR::Value *value, Cangjie::Position pos, bool withLock = false);
+    void AddElementToMap(const CHIR::Value *value, Cangjie::Position pos, const LockState &lock);
     void AddElementToSet(const CHIR::Value *value);
     std::string PrintTips(const VarWithDiffMutexMap &varWithDiffLock);
     bool debug = false;
-    CHIR::Value *mutexLock{nullptr};
     template <typename T> MemberVarInChain GetMemberVarInChain(const T* getElementRef);
     MemberVarInChain GetMemberVarInChain(CHIR::Expression *expr);
     template <typename T>

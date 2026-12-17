@@ -5,6 +5,9 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "DataflowRuleGCHK01Check.h"
+#include <queue>
+#include <unordered_map>
+#include <unordered_set>
 #include "cangjie/AST/Match.h"
 #include "cangjie/Utils/Utils.h"
 #include "common/CommonFunc.h"
@@ -24,60 +27,52 @@ static bool IsAnyReturnInBlock(CHIR::Block* block)
     return ret != exprs.end();
 }
 
-static void GetDecontaminatBlockHelper(
-    CHIR::Block* block, std::set<Cangjie::CHIR::Block*>& blockSet, std::set<CHIR::Block*>& visited)
+static void GetDecontaminatBlockHelper(CHIR::Block* block, std::set<CHIR::Block*>& blockSet)
 {
-    visited.insert(block);
-    blockSet.insert(block);
-    auto exprs = block->GetExpressions();
-    for (auto& expr : exprs) {
-        if (!expr->IsTerminator()) {
+    std::vector<CHIR::Block*> pending{block};
+    while (!pending.empty()) {
+        auto current = pending.back();
+        pending.pop_back();
+        if (!blockSet.insert(current).second) {
             continue;
         }
-        for (auto newBlock : expr->GetSuccessors()) {
-            if (visited.count(newBlock) == 0) {
-                blockSet.insert(newBlock);
-                GetDecontaminatBlockHelper(newBlock, blockSet, visited);
-            }
+        for (auto successor : current->GetSuccessors()) {
+            pending.push_back(successor);
         }
     }
 }
 
 // Obtains the block after decontamination.
-static std::set<Cangjie::CHIR::Block*> GetDecontaminatBlock(
-    CHIR::Value* value, std::set<Cangjie::CHIR::Block*>& blockSet, std::set<Cangjie::CHIR::Expression*> visitedExpr)
+static std::set<CHIR::Block*> GetDecontaminatBlock(CHIR::Value* value)
 {
-    auto users = value->GetUsers();
-    for (auto user : users) {
-        if (visitedExpr.count(user) != 0) {
+    std::set<CHIR::Block*> blockSet;
+    std::unordered_set<CHIR::Value*> visited;
+    std::vector<CHIR::Value*> pending{value};
+    while (!pending.empty()) {
+        auto current = pending.back();
+        pending.pop_back();
+        if (!current || !visited.insert(current).second) {
             continue;
         }
-        visitedExpr.insert(user);
-        if (user->GetExprKind() == CHIR::ExprKind::BRANCH) {
+        for (auto user : current->GetUsers()) {
+            if (user->GetExprKind() != CHIR::ExprKind::BRANCH) {
+                pending.push_back(user->GetResult());
+                continue;
+            }
             auto branch = StaticCast<CHIR::Branch*>(user);
+            if (branch->GetCondition() != current) {
+                continue;
+            }
             auto trueBlock = branch->GetTrueBlock();
             auto falseBlock = branch->GetFalseBlock();
-            if (branch->GetCondition() == value && (IsAnyReturnInBlock(trueBlock) || IsAnyReturnInBlock(falseBlock))) {
-                std::set<Cangjie::CHIR::Block*> visited;
-                if (IsAnyReturnInBlock(trueBlock)) {
-                    GetDecontaminatBlockHelper(falseBlock, blockSet, visited);
-                }
-                if (IsAnyReturnInBlock(falseBlock)) {
-                    GetDecontaminatBlockHelper(trueBlock, blockSet, visited);
-                }
+            if (IsAnyReturnInBlock(trueBlock)) {
+                GetDecontaminatBlockHelper(falseBlock, blockSet);
             }
-        } else {
-            GetDecontaminatBlock(user->GetResult(), blockSet, visitedExpr);
+            if (IsAnyReturnInBlock(falseBlock)) {
+                GetDecontaminatBlockHelper(trueBlock, blockSet);
+            }
         }
     }
-    return blockSet;
-}
-
-static std::set<Cangjie::CHIR::Block*> GetDecontaminatBlock(CHIR::Value* value)
-{
-    std::set<Cangjie::CHIR::Block*> blockSet;
-    std::set<Cangjie::CHIR::Expression*> visitedExpr;
-    GetDecontaminatBlock(value, blockSet, visitedExpr);
     return blockSet;
 }
 
@@ -97,20 +92,22 @@ static bool IsMemberFunc(CHIR::Value* value)
 
 static std::string GetArgName(CHIR::Value* value)
 {
-    if (value->IsLocalVar()) {
+    std::unordered_set<CHIR::Value*> visited;
+    while (value && value->IsLocalVar()) {
         auto localVar = StaticCast<CHIR::LocalVar*>(value);
-        auto debug = localVar->GetDebugExpr();
-        if (debug) {
+        if (auto debug = localVar->GetDebugExpr()) {
             return debug->GetSrcCodeIdentifier();
         }
         auto expr = localVar->GetExpr();
-        if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
-            auto load = StaticCast<CHIR::Load*>(expr);
-            return GetArgName(load->GetLocation());
+        if (!expr || expr->GetExprKind() != CHIR::ExprKind::LOAD) {
+            return localVar->GetIdentifier();
         }
-        return localVar->GetIdentifier();
+        if (!visited.insert(value).second) {
+            return "";
+        }
+        value = StaticCast<CHIR::Load*>(expr)->GetLocation();
     }
-    return value->GetSrcCodeIdentifier();
+    return value ? value->GetSrcCodeIdentifier() : "";
 }
 
 template <typename T> bool DataflowRuleGCHK01Check::IsAlarmNotNeeded(T* apply)
@@ -137,6 +134,9 @@ template <typename T> void DataflowRuleGCHK01Check::CheckApplyInUsers(T* apply, 
             (varInblockWithoutTainted.count(identifier) == 0 ||
                 (varInblockWithoutTainted.count(identifier) > 0 &&
                     varInblockWithoutTainted[identifier].count(block) == 0))) {
+            if (!reportedArgs.emplace(apply, i).second) {
+                continue;
+            }
             auto index = IsMemberFunc(apply->GetCallee()) ? i : i + 1;
             std::string tips = "the " + std::to_string(index) + "st argument is untrusted, we can't deliver it outter.";
             std::string identifier;
@@ -164,6 +164,9 @@ template <typename T> void DataflowRuleGCHK01Check::CheckInvokeInUsers(T* invoke
             (varInblockWithoutTainted.count(identifier) == 0 ||
                 (varInblockWithoutTainted.count(identifier) > 0 &&
                     varInblockWithoutTainted[identifier].count(block) == 0))) {
+            if (!reportedArgs.emplace(invoke, i).second) {
+                continue;
+            }
             auto index = IsMemberFunc(invoke->GetOperand(0)) ? i : i + 1;
             std::string tips = "the " + std::to_string(index) + "st argument is untrusted, we can't deliver it outter.";
             auto invokeLoc = CommonFunc::GetCodePosition(invoke);
@@ -367,75 +370,88 @@ void DataflowRuleGCHK01Check::CheckField(CHIR::Field* field, std::set<std::strin
     }
 }
 
+void DataflowRuleGCHK01Check::CheckTaintExpr(CHIR::Expression* expr, std::set<std::string>& taintedVars)
+{
+    switch (expr->GetExprKind()) {
+        case CHIR::ExprKind::APPLY:
+            CheckApply(StaticCast<CHIR::Apply*>(expr), taintedVars);
+            break;
+        case CHIR::ExprKind::TRY_APPLY:
+            CheckApply(StaticCast<CHIR::TryApply*>(expr), taintedVars);
+            break;
+        case CHIR::ExprKind::LOAD: {
+            auto load = StaticCast<CHIR::Load*>(expr);
+            CheckExpr(load->GetLocation(), load->GetResult(), taintedVars);
+            break;
+        }
+        case CHIR::ExprKind::STORE:
+            CheckStore(StaticCast<CHIR::Store*>(expr), taintedVars);
+            break;
+        case CHIR::ExprKind::CLASS_STATIC_CAST:
+        case CHIR::ExprKind::NUMERIC_CAST: {
+            auto typeCast = StaticCast<CHIR::TypeCast*>(expr);
+            CheckExpr(typeCast->GetSourceValue(), typeCast->GetResult(), taintedVars);
+            break;
+        }
+        case CHIR::ExprKind::BOX: {
+            auto box = StaticCast<CHIR::Box*>(expr);
+            CheckExpr(box->GetSourceValue(), box->GetResult(), taintedVars);
+            break;
+        }
+        case CHIR::ExprKind::TUPLE:
+            CheckTuple(StaticCast<CHIR::Tuple*>(expr), taintedVars);
+            break;
+        case CHIR::ExprKind::STORE_ELEMENT_REF:
+            CheckStoreElementRef(StaticCast<CHIR::StoreElementRef*>(expr), taintedVars);
+            break;
+        case CHIR::ExprKind::FIELD:
+            CheckField(StaticCast<CHIR::Field*>(expr), taintedVars);
+            break;
+        default:
+            break;
+    }
+}
+
 void DataflowRuleGCHK01Check::CheckFuncBody(CHIR::Block& entryBlock)
 {
-    std::unordered_set<Block*> visited;
-    std::function<void(CHIR::Block*, std::set<std::string>)> visitBlock =
-        [this, &visitBlock, &visited](CHIR::Block* block, std::set<std::string> taintedVars) {
-            if (visited.find(block) != visited.end()) {
-                return;
+    // A block can be revisited as new taint reaches it. Report each call argument once.
+    reportedArgs.clear();
+    struct BlockState {
+        std::set<std::string> taintedVars;
+        bool queued = false;
+    };
+    std::unordered_map<CHIR::Block*, BlockState> inputs;
+    std::queue<CHIR::Block*> pending;
+    auto enqueue = [&](CHIR::Block* block, const std::set<std::string>& vars) {
+        auto [it, inserted] = inputs.try_emplace(block);
+        auto& state = it->second;
+        auto oldSize = state.taintedVars.size();
+        state.taintedVars.insert(vars.begin(), vars.end());
+        // Visit even clean blocks once, then revisit only when a predecessor adds taint.
+        if (!state.queued && (inserted || state.taintedVars.size() != oldSize)) {
+            pending.push(block);
+            state.queued = true;
+        }
+    };
+
+    enqueue(&entryBlock, perilousGlobalVars);
+    while (!pending.empty()) {
+        auto block = pending.front();
+        pending.pop();
+        auto& state = inputs.at(block);
+        state.queued = false;
+        auto taintedVars = state.taintedVars;
+        for (auto expr : block->GetExpressions()) {
+            if (expr->GetExprKind() == CHIR::ExprKind::LAMBDA) {
+                enqueue(StaticCast<CHIR::Lambda*>(expr)->GetEntryBlock(), perilousGlobalVars);
+                continue;
             }
-            visited.emplace(block);
-            for (auto expr : block->GetExpressions()) {
-                if (expr->GetExprKind() == CHIR::ExprKind::LAMBDA) {
-                    auto lambda = StaticCast<CHIR::Lambda*>(expr);
-                    CheckFuncBody(*lambda->GetEntryBlock());
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::APPLY) {
-                    auto apply = StaticCast<CHIR::Apply*>(expr);
-                    CheckApply<CHIR::Apply>(apply, taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
-                    auto load = StaticCast<CHIR::Load*>(expr);
-                    CheckExpr(load->GetLocation(), load->GetResult(), taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::STORE) {
-                    auto load = StaticCast<CHIR::Store*>(expr);
-                    CheckStore(load, taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::CLASS_STATIC_CAST ||
-                    expr->GetExprKind() == CHIR::ExprKind::NUMERIC_CAST) {
-                    auto typeCast = StaticCast<CHIR::TypeCast*>(expr);
-                    CheckExpr(typeCast->GetSourceValue(), typeCast->GetResult(), taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::BOX) {
-                    auto box = StaticCast<CHIR::Box*>(expr);
-                    CheckExpr(box->GetSourceValue(), box->GetResult(), taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::TUPLE) {
-                    auto tuple = StaticCast<CHIR::Tuple*>(expr);
-                    CheckTuple(tuple, taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::STORE_ELEMENT_REF) {
-                    auto storeElementRef = StaticCast<CHIR::StoreElementRef*>(expr);
-                    CheckStoreElementRef(storeElementRef, taintedVars);
-                    continue;
-                }
-                if (expr->GetExprKind() == CHIR::ExprKind::FIELD) {
-                    auto field = StaticCast<CHIR::Field*>(expr);
-                    CheckField(field, taintedVars);
-                    continue;
-                }
-                if (expr->IsTerminator()) {
-                    if (expr->GetExprKind() == CHIR::ExprKind::TRY_APPLY) {
-                        auto tryApply = StaticCast<CHIR::TryApply*>(expr);
-                        CheckApply<CHIR::TryApply>(tryApply, taintedVars);
-                    }
-                    for (auto newblock : expr->GetSuccessors()) {
-                        visitBlock(newblock, taintedVars);
-                    }
-                }
-            }
-        };
-    std::set<std::string> taintedVars = perilousGlobalVars;
-    visitBlock(&entryBlock, taintedVars);
+            CheckTaintExpr(expr, taintedVars);
+        }
+        for (auto successor : block->GetSuccessors()) {
+            enqueue(successor, taintedVars);
+        }
+    }
 }
 
 void DataflowRuleGCHK01Check::CheckBlock(CHIR::Block* block)
