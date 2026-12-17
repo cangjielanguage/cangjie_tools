@@ -69,8 +69,10 @@ public class ModuleLock <: Serializable<ModuleLock> {
         }
         var result = ModuleLock(deserializeLockDeps(dms.get("requires"), version))
         result.version = version
-        result.scripts = deserializeLockDeps(
-            (dms.get("scripts") as DataModelStruct) ?? DataModelStruct(), version)
+        let scripts = dms.get("scripts")
+        if (!(scripts is DataModelNull)) {
+            result.scripts = deserializeLockDeps(scripts, version)
+        }
         return result
     }
 }
