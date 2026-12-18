@@ -5,6 +5,7 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "DataflowRuleGCHK03Check.h"
+#include <unordered_set>
 
 namespace Cangjie::CodeCheck {
 constexpr const char* JSONPATH = "/config/dataflow_rule_G_CHK_03.json";
@@ -55,20 +56,22 @@ static void CollectAllPathsInFunc(
 // Retrieve the corresponding variable name via the function's arguments
 static CHIR::Debug* GetDebugExpr(CHIR::Value* arg)
 {
-    if (!arg || !arg->IsLocalVar()) {
-        return nullptr;
+    std::unordered_set<CHIR::Value*> visited;
+    while (arg && arg->IsLocalVar()) {
+        auto localVar = StaticCast<CHIR::LocalVar*>(arg);
+        if (auto debug = localVar->GetDebugExpr()) {
+            return debug;
+        }
+        auto expr = localVar->GetExpr();
+        if (!expr || expr->GetExprKind() != CHIR::ExprKind::LOAD) {
+            break;
+        }
+        if (!visited.insert(arg).second) {
+            return nullptr;
+        }
+        arg = StaticCast<CHIR::Load*>(expr)->GetLocation();
     }
-    auto localVar = StaticCast<CHIR::LocalVar*>(arg);
-    auto debug = localVar->GetDebugExpr();
-    if (debug) {
-        return debug;
-    }
-    auto expr = localVar->GetExpr();
-    if (!expr || expr->GetExprKind() != CHIR::ExprKind::LOAD) {
-        return nullptr;
-    }
-    auto load = StaticCast<CHIR::Load*>(expr);
-    return GetDebugExpr(load->GetLocation());
+    return nullptr;
 }
 
 // Verify whether the function conforms to a specific category

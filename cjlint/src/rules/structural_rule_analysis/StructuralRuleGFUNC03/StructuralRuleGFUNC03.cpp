@@ -14,16 +14,23 @@ using namespace Meta;
 
 static bool IsSubClass(Ptr<AST::Ty> base, Ptr<AST::Ty> derived)
 {
-    if (!derived->IsClassLike()) {
-        return false;
-    }
-    if (base == derived) {
-        return true;
-    }
-    auto classDecl = StaticCast<AST::ClassLikeDecl*>(AST::Ty::GetDeclOfTy(derived).get());
-    for (auto& super : classDecl->inheritedTypes) {
-        if (IsSubClass(base, super->GetTy().Ty())) {
+    std::vector<Ptr<AST::Ty>> pending{derived};
+    std::set<Ptr<AST::Ty>> visited;
+    while (!pending.empty()) {
+        auto type = pending.back();
+        pending.pop_back();
+        if (!type || !type->IsClassLike() || !visited.insert(type).second) {
+            continue;
+        }
+        if (base == type) {
             return true;
+        }
+        auto decl = StaticCast<AST::ClassLikeDecl*>(AST::Ty::GetDeclOfTy(type).get());
+        if (!decl) {
+            continue;
+        }
+        for (auto& super : decl->inheritedTypes) {
+            pending.push_back(super->GetTy().Ty());
         }
     }
     return false;

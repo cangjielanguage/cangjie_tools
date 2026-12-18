@@ -21,28 +21,18 @@ static bool CheckRefExpr(Ptr<AST::RefExpr> refExpr)
     return varDecl->IsStaticOrGlobal();
 }
 
-static bool CheckLeft(Ptr<AST::Expr> expr);
-
-static bool CheckMemberAccess(Ptr<AST::MemberAccess> memberAccess)
+static Ptr<AST::Expr> GetBaseExpr(Ptr<AST::Expr> expr)
 {
-    auto baseExpr = memberAccess->baseExpr.get();
-    return CheckLeft(baseExpr);
+    while (expr && expr->astKind == ASTKind::MEMBER_ACCESS) {
+        expr = StaticCast<AST::MemberAccess*>(expr)->baseExpr.get();
+    }
+    return expr;
 }
 
 static bool CheckLeft(Ptr<AST::Expr> expr)
 {
-    if (!expr) {
-        return false;
-    }
-    if (expr->astKind == ASTKind::REF_EXPR) {
-        auto refExpr = StaticCast<AST::RefExpr*>(expr);
-        return CheckRefExpr(refExpr);
-    }
-    if (expr->astKind == ASTKind::MEMBER_ACCESS) {
-        auto memberAccess = StaticCast<AST::MemberAccess*>(expr);
-        return CheckMemberAccess(memberAccess);
-    }
-    return false;
+    auto base = GetBaseExpr(expr);
+    return base && base->astKind == ASTKind::REF_EXPR && CheckRefExpr(StaticCast<AST::RefExpr*>(base));
 }
 
 bool StructuralRuleGEXP04::HasSideEffectInFunc(Ptr<Cangjie::AST::FuncDecl> funcDecl)
@@ -68,16 +58,15 @@ bool StructuralRuleGEXP04::HasSideEffectInFunc(Ptr<Cangjie::AST::FuncDecl> funcD
 
 bool StructuralRuleGEXP04::CheckSideEffectInExpr(Ptr<AST::Expr> expr)
 {
+    expr = GetBaseExpr(expr);
     if (!expr) {
         return false;
     }
     if (expr->astKind == ASTKind::CALL_EXPR) {
-        auto call = StaticCast<AST::CallExpr*>(expr);
-        if (!call->baseFunc || call->baseFunc->astKind != ASTKind::REF_EXPR) {
+        expr = StaticCast<AST::CallExpr*>(expr)->baseFunc.get();
+        if (!expr) {
             return false;
         }
-        auto refExpr = StaticCast<AST::RefExpr*>(call->baseFunc.get());
-        return CheckSideEffectInExpr(refExpr);
     }
     if (expr->astKind == ASTKind::REF_EXPR) {
         auto refExpr = StaticCast<AST::RefExpr*>(expr);
@@ -97,11 +86,6 @@ bool StructuralRuleGEXP04::CheckSideEffectInExpr(Ptr<AST::Expr> expr)
                 return true;
             }
         }
-    }
-    if (expr->astKind == ASTKind::MEMBER_ACCESS) {
-        auto memberAccess = StaticCast<AST::MemberAccess*>(expr);
-        auto baseExpr = memberAccess->baseExpr.get().get();
-        return CheckSideEffectInExpr(baseExpr);
     }
     return false;
 }

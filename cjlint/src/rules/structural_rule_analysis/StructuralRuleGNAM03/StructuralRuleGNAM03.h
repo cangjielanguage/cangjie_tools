@@ -28,7 +28,7 @@ private:
     void FindAssignTypes(Ptr<Cangjie::AST::Node> node);
     void CheckExceptionRule(const Cangjie::AST::ClassDecl& classDecl);
     template <typename T> auto CheckNameRule(T& decl);
-    bool IsExceptionSubclass(const Cangjie::AST::ClassDecl& decl, std::set<Ptr<AST::ClassDecl>> declSet = {});
+    bool IsExceptionSubclass(const Cangjie::AST::ClassDecl& decl);
     void CheckQuoteExprToken(std::vector<Token>& tokens);
     void CheckQuoteExpr(const Cangjie::AST::QuoteExpr& quoteExpr);
     void PrintDiagnoseInfo(bool condition, Position start, Position end, const std::string& value);

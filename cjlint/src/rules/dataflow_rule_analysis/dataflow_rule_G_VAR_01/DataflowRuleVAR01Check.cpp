@@ -5,6 +5,7 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "DataflowRuleVAR01Check.h"
+#include <unordered_set>
 #include "cangjie/AST/Walker.h"
 #include "cangjie/Basic/Match.h"
 #include "cangjie/AST/Match.h"
@@ -16,8 +17,6 @@ namespace Cangjie::CodeCheck {
 
 using namespace Cangjie;
 using namespace Cangjie::CHIR;
-
-static bool IsNestedUsedInStore(Ptr<CHIR::GetElementRef> getElementRef);
 
 static bool IsDerivedLocation(Ptr<CHIR::Value> value)
 {
@@ -32,41 +31,12 @@ static bool IsDerivedLocation(Ptr<CHIR::Value> value)
     return expr->GetExprKind() == CHIR::ExprKind::LOAD || expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF;
 }
 
-static bool IsUsedInStore(Ptr<CHIR::Load> load)
-{
-    auto loadUsers = load->GetResult()->GetUsers();
-    for (auto loadUser : loadUsers) {
-        if (loadUser->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-            auto subGetElementRef = StaticCast<CHIR::GetElementRef*>(loadUser);
-            if (IsNestedUsedInStore(subGetElementRef)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 static bool IsPropSetter(CHIR::Value* value)
 {
     if (auto func = DynamicCast<Function>(value)) {
         return func->GetFuncKind() == FuncKind::SETTER;
     }
     return false;
-}
-
-static bool IsNestedUsedInStore(Ptr<CHIR::GetElementRef> getElementRef)
-{
-    auto users = getElementRef->GetResult()->GetUsers();
-    for (auto user : users) {
-        if (user->GetExprKind() == CHIR::ExprKind::LOAD) {
-            auto load = StaticCast<CHIR::Load*>(user);
-            if (IsUsedInStore(load)) {
-                return true;
-            }
-        }
-    }
-    return std::any_of(
-        users.begin(), users.end(), [](auto& it) { return it->GetExprKind() == CHIR::ExprKind::STORE; });
 }
 
 void DataflowRuleVAR01Check::AddOrEraseElement(Ptr<CHIR::Value> var, GlobalVarAssignCountMap& globalVarAssignCountMap,
@@ -345,22 +315,22 @@ void DataflowRuleVAR01Check::CheckMemberVar(
 
 Ptr<CHIR::Value> DataflowRuleVAR01Check::ResolveBaseVar(Ptr<CHIR::Value> value)
 {
-    if (!value || !value->IsLocalVar()) {
-        return value;
-    }
-    auto localVar = StaticCast<CHIR::LocalVar*>(value);
-    auto expr = localVar->GetExpr();
-    if (!expr) {
-        return value;
-    }
-
-    if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
-        auto load = StaticCast<CHIR::Load*>(expr);
-        return ResolveBaseVar(load->GetLocation());
-    }
-    if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
-        auto getElementRef = StaticCast<CHIR::GetElementRef*>(expr);
-        return ResolveBaseVar(getElementRef->GetBase());
+    std::unordered_set<CHIR::Value*> visited;
+    while (value && value->IsLocalVar()) {
+        if (!visited.insert(value.get()).second) {
+            return nullptr;
+        }
+        auto expr = StaticCast<CHIR::LocalVar*>(value)->GetExpr();
+        if (!expr) {
+            break;
+        }
+        if (expr->GetExprKind() == CHIR::ExprKind::LOAD) {
+            value = StaticCast<CHIR::Load*>(expr)->GetLocation();
+        } else if (expr->GetExprKind() == CHIR::ExprKind::GET_ELEMENT_REF) {
+            value = StaticCast<CHIR::GetElementRef*>(expr)->GetBase();
+        } else {
+            break;
+        }
     }
     return value;
 }

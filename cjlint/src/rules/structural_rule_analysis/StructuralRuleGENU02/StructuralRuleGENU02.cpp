@@ -6,6 +6,7 @@
 
 #include "StructuralRuleGENU02.h"
 #include <regex>
+#include <set>
 
 using namespace Cangjie;
 using namespace AST;
@@ -15,30 +16,31 @@ using namespace CodeCheck;
 // Check whether there is an inheritance relationship between classes/interfaces.
 bool StructuralRuleGENU02::CheckTyEqualityHelper(Cangjie::AST::Ty* base, Cangjie::AST::Ty* derived)
 {
-    if (derived->IsClassLike()) {
-        // Same Class/Interface
-        if (base == derived) {
+    std::vector<AST::Ty*> pending{derived};
+    std::set<AST::Ty*> visited;
+    while (!pending.empty()) {
+        auto type = pending.back();
+        pending.pop_back();
+        if (!type || !visited.insert(type).second) {
+            continue;
+        }
+        if (type == base) {
             return true;
         }
-        auto classDecl = static_cast<Cangjie::AST::ClassLikeDecl*>(Cangjie::AST::Ty::GetDeclOfTy(derived).get());
-        // Explicit Inheritance When Class Is Declared
-        for (auto& super : classDecl->inheritedTypes) {
-            auto superTy = super->GetTy().get();
-            if (superTy == base) {
-                return true;
-            }
-            if (superTy != nullptr && CheckTyEqualityHelper(base, superTy)) {
-                return true;
-            }
+        if (!type->IsClassLike()) {
+            continue;
         }
-        // Inheritance relationship defined by extension
-        for (auto& super : inheritedClassMap[derived]) {
-            auto superTy = super->GetTy().get();
-            if (superTy == base) {
-                return true;
-            }
-            if (superTy != nullptr && CheckTyEqualityHelper(base, superTy)) {
-                return true;
+        auto decl = static_cast<AST::ClassLikeDecl*>(AST::Ty::GetDeclOfTy(type).get());
+        if (!decl) {
+            continue;
+        }
+        for (auto& super : decl->inheritedTypes) {
+            pending.push_back(super->GetTy().get());
+        }
+        auto it = inheritedClassMap.find(type);
+        if (it != inheritedClassMap.end()) {
+            for (auto super : it->second) {
+                pending.push_back(super->GetTy().get());
             }
         }
     }

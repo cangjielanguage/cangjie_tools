@@ -45,7 +45,9 @@ protected:
 private:
     std::map<std::string, std::set<CHIR::Block *>> varInblockWithoutTainted;
     std::set<std::string> perilousGlobalVars;
+    std::set<std::pair<const CHIR::Expression*, uint32_t>> reportedArgs;
     void CheckFuncBody(CHIR::Block& entryBlock);
+    void CheckTaintExpr(CHIR::Expression* expr, std::set<std::string>& taintedVars);
     template <typename T> bool IsAlarmNotNeeded(T* apply);
     template <typename T> void CheckApply(T* apply, std::set<std::string>& taintedVars);
     void CheckExpr(CHIR::Value* value, CHIR::LocalVar* result, std::set<std::string>& taintedVars);
