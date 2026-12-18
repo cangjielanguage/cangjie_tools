@@ -61,9 +61,17 @@ bool LinuxRecorder::Start()
     m_mmaps.clear();
     m_symbols.clear();
     m_dylibBases.clear();
-    for (auto pid : TraceProcess()) {
+    auto tracedPids = TraceProcess();
+    if (tracedPids.empty()) {
+        CleanupSampleDirectory();
+        return false;
+    }
+    bool traceFailed = false;
+    for (auto pid : tracedPids) {
         ptrace(PTRACE_SETOPTIONS, pid, nullptr, PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT);
-        Start(pid);
+        if (!Start(pid)) {
+            traceFailed = true;
+        }
     }
 
     signal(SIGINT, [](int sig) {
@@ -82,20 +90,28 @@ bool LinuxRecorder::Start()
         int status = 0;
         auto pid = wait(&status);
         if (pid == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            fprintf(stderr, "error: Cannot wait for a trace event (%d).\n", errno);
+            traceFailed = true;
             break;
         }
         if (traceEventChecker(status, PTRACE_EVENT_CLONE)) {
-            pid_t spid = 0;
-            if (ptrace(PTRACE_GETEVENTMSG, pid, nullptr, &spid) == -1) {
+            unsigned long eventMessage = 0;
+            if (ptrace(PTRACE_GETEVENTMSG, pid, nullptr, &eventMessage) == -1) {
                 fprintf(stderr, "error: ptrace(PTRACE_GETEVENTMSG) failed for pid %d (%d).\n", pid, errno);
+                traceFailed = true;
+                eventMessage = 0;
             }
             if (!ContTracee(pid, 0)) {
+                traceFailed = true;
                 break;
             }
-            if (spid != 0) {
-                Start(spid);
+            if (eventMessage != 0 && !Start(static_cast<pid_t>(eventMessage))) {
+                traceFailed = true;
             }
-        } else if (traceEventChecker(status, PTRACE_EVENT_EXIT)) {
+        } else if (traceEventChecker(status, PTRACE_EVENT_EXIT) || WIFEXITED(status) || WIFSIGNALED(status)) {
             Stop(pid);
         } else if (WIFSTOPPED((unsigned int)status)) {
             int sig = WSTOPSIG((unsigned int)status);
@@ -103,6 +119,7 @@ bool LinuxRecorder::Start()
                 sig = 0;
             }
             if (!ContTracee(pid, sig)) {
+                traceFailed = true;
                 break;
             }
         }
@@ -117,20 +134,23 @@ bool LinuxRecorder::Start()
         wait(nullptr);
     }
 
-    bool success = false;
+    bool merged = false;
     try {
-        success = !m_sampleFailed && MergeSampleData();
+        merged = !m_sampleFailed && MergeSampleData();
     } catch (const std::exception &error) {
         fprintf(stderr, "error: Cannot merge sampling data: %s.\n", error.what());
     }
-    if (success) {
+    if (merged && !traceFailed) {
         CleanupSampleDirectory();
-    } else {
-        fprintf(stderr, "error: Sampling data retained in '%s'.\n", m_sampleDirectory.c_str());
-        close(m_sampleDirectoryFd);
-        m_sampleDirectoryFd = -1;
+        return true;
     }
-    return success;
+    if (merged) {
+        fprintf(stderr, "warning: Partial sampling data written to '%s'.\n", m_cfg.output.c_str());
+    }
+    fprintf(stderr, "error: Sampling data retained in '%s'.\n", m_sampleDirectory.c_str());
+    close(m_sampleDirectoryFd);
+    m_sampleDirectoryFd = -1;
+    return false;
 }
 
 bool LinuxRecorder::CreateSampleDirectory()
@@ -427,7 +447,7 @@ bool LinuxRecorder::IsSampleThreadStopRequested(pid_t pid)
     return (it == m_stopSampleThread.end()) || it->second;
 }
 
-void LinuxRecorder::Start(pid_t pid)
+bool LinuxRecorder::Start(pid_t pid)
 {
     m_pids.push_back(pid);
     {
@@ -437,7 +457,9 @@ void LinuxRecorder::Start(pid_t pid)
     m_sampleThreads[pid] = std::thread(&LinuxRecorder::SampleThreadEntry, this, pid);
     if (!ContTracee(pid, 0)) {
         Stop(pid);
+        return false;
     }
+    return true;
 }
 
 void LinuxRecorder::Stop(pid_t pid)
@@ -471,10 +493,13 @@ void LinuxRecorder::HandleProcessMaps(pid_t pid)
     }
 
     std::vector<std::string> lines;
-    while (!ifs.eof()) {
-        std::string line;
-        std::getline(ifs, line);
+    std::string line;
+    while (std::getline(ifs, line)) {
         lines.push_back(line);
+    }
+    if (ifs.bad() || (ifs.fail() && !ifs.eof())) {
+        fprintf(stderr, "error: Cannot read process maps for pid %d.\n", pid);
+        return;
     }
 
     ifs.close();
@@ -551,9 +576,16 @@ std::vector<pid_t> LinuxRecorder::TraceProcess()
     }
 
     int status = 0;
-    waitpid(pid, &status, 0);
-    if (WIFEXITED((unsigned int)status)) {
-        fprintf(stderr, "error: Execute '%s' failed (%u).\n", m_cfg.argv[0], WEXITSTATUS((unsigned int)status));
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited != pid || !WIFSTOPPED(status)) {
+        if (m_cfg.mode == Cfg::LAUNCH) {
+            fprintf(stderr, "error: Cannot start tracing command '%s'.\n", m_cfg.argv[0]);
+        } else {
+            fprintf(stderr, "error: Cannot start tracing process %d.\n", pid);
+        }
         return pids;
     }
 
@@ -564,8 +596,17 @@ std::vector<pid_t> LinuxRecorder::TraceProcess()
                 continue;
             }
 
-            ptrace(PTRACE_ATTACH, spid, 0, 0);
-            waitpid(spid, nullptr, 0);
+            if (ptrace(PTRACE_ATTACH, spid, 0, 0) < 0) {
+                fprintf(stderr, "warning: Cannot attach thread %d (%d); skipping.\n", spid, errno);
+                continue;
+            }
+            do {
+                waited = waitpid(spid, &status, __WALL);
+            } while (waited < 0 && errno == EINTR);
+            if (waited != spid || !WIFSTOPPED(status)) {
+                fprintf(stderr, "warning: Cannot confirm stop of thread %d; skipping.\n", spid);
+                continue;
+            }
 
             pids.push_back(spid);
         }

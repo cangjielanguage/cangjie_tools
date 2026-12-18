@@ -21,10 +21,8 @@ public:
         };
 
         Mode mode = INVALID;
-        union {
-            pid_t pid;
-            char **argv;
-        };
+        pid_t pid = -1;
+        char **argv = nullptr;
         /* 默认频率 5000 HZ */
         uint64_t freq = 5000;
         std::string output = "cjprof.data";

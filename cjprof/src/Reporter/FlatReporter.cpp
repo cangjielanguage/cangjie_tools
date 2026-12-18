@@ -12,8 +12,13 @@
 void FlatReporter::Report()
 {
     size_t total = 0;
+    size_t skipped = 0;
     std::map<std::string, std::tuple<size_t, size_t>> funcs;
-    for (auto sample : m_samplesData) {
+    for (const auto &sample : m_samplesData) {
+        if (sample.stackTrace.empty()) {
+            skipped += sample.num;
+            continue;
+        }
         total += sample.num;
         for (auto func : sample.stackTrace) {
             if (funcs.find(func) == funcs.end()) {
@@ -30,6 +35,9 @@ void FlatReporter::Report()
         }
     }
 
+    if (skipped != 0) {
+        fprintf(stderr, "warning: Skipped %zu samples with empty stack traces.\n", skipped);
+    }
     std::vector<std::pair<std::string, std::tuple<size_t, size_t>>> vec(funcs.begin(), funcs.end());
     auto comp = [](const std::pair<std::string, std::tuple<size_t, size_t>> &a,
         const std::pair<std::string, std::tuple<size_t, size_t>> &b) {

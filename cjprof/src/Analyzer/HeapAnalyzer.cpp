@@ -15,6 +15,8 @@
 #include <cinttypes>
 #include <iomanip>
 #include <numeric>
+#include <limits>
+#include <stdexcept>
 #include "Analyzer/HeapAnalyzer.h"
 #include "Analyzer/Logger.h"
 
@@ -350,20 +352,42 @@ bool HeapAnalyzer::SetData(const std::string &file)
 
     ifs.seekg(0, ifs.end);
     auto size = ifs.tellg();
+    if (!ifs || size < 0 ||
+        static_cast<uintmax_t>(size) > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()) ||
+        static_cast<uintmax_t>(size) > std::vector<char>().max_size()) {
+        fprintf(stderr, "error: Cannot determine a supported file size for '%s'.\n", file.c_str());
+        return false;
+    }
     ifs.seekg(0, ifs.beg);
+    if (!ifs) {
+        fprintf(stderr, "error: Cannot seek input file '%s'.\n", file.c_str());
+        return false;
+    }
 
     size_t buf_size = static_cast<size_t>(size);
-    std::vector<char> buf(buf_size);
-    ifs.read(buf.data(), buf_size);
-    std::streamsize bytesRead = ifs.gcount();
-    bool fpAfterValid = cjprof::DatabaseCache::GetSourceFingerprint(file, fpAfter);
+    try {
+        std::vector<char> buf(buf_size);
+        ifs.read(buf.data(), buf_size);
+        std::streamsize bytesRead = ifs.gcount();
+        if (ifs.bad() || bytesRead != static_cast<std::streamsize>(buf_size)) {
+            fprintf(stderr, "error: Cannot read complete input file '%s'.\n", file.c_str());
+            return false;
+        }
+        bool fpAfterValid = cjprof::DatabaseCache::GetSourceFingerprint(file, fpAfter);
 
-    m_data = std::string(buf.data(), static_cast<size_t>(bytesRead));
-    m_fileSize = static_cast<uint32_t>(bytesRead);
-    m_filePath = file;
-    m_sourceFp = fpBefore;
-    m_sourceFpValid = fpBeforeValid && fpAfterValid && fpBefore == fpAfter &&
-        (bytesRead == static_cast<std::streamsize>(buf_size));
+        m_data = buf.empty() ? std::string() : std::string(buf.data(), static_cast<size_t>(bytesRead));
+        m_fileSize = static_cast<uint64_t>(bytesRead);
+        m_filePath = file;
+        m_sourceFp = fpBefore;
+        m_sourceFpValid = fpBeforeValid && fpAfterValid && fpBefore == fpAfter &&
+            (bytesRead == static_cast<std::streamsize>(buf_size));
+    } catch (const std::bad_alloc &) {
+        fprintf(stderr, "error: Not enough memory to read '%s'.\n", file.c_str());
+        return false;
+    } catch (const std::length_error &) {
+        fprintf(stderr, "error: Input file '%s' is too large.\n", file.c_str());
+        return false;
+    }
 
     auto t1 = std::chrono::steady_clock::now();
     auto setDataMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();

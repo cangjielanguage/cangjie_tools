@@ -5,7 +5,9 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include <getopt.h>
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include "Data/Hprof.h"
 #include "Reporter/FlameGraph.h"
 #include "Reporter/FlatReporter.h"
@@ -17,7 +19,7 @@ int Report::Execute(int argc, char **argv)
     if (!ParseArgs(argc, argv, cfg)) {
         return ERR;
     }
-    std::ifstream ifs(cfg.input);
+    std::ifstream ifs(cfg.input, std::ios::binary);
     char *canonicalPath = realpath(cfg.input.c_str(), nullptr);
     if (canonicalPath == nullptr) {
         return ERR;
@@ -29,20 +31,31 @@ int Report::Execute(int argc, char **argv)
     }
 
     ifs.seekg(0, ifs.end);
-    auto size = ifs.tellg();
-    if (size < 0) {
+    const std::streamoff size = ifs.tellg();
+    std::string data;
+    if (size < 0 || size > std::numeric_limits<std::streamsize>::max() ||
+        static_cast<std::uintmax_t>(size) > data.max_size()) {
         fprintf(stderr, "error: Cannot determine '%s' file size.\n", cfg.input.c_str());
-        return false;
+        return ERR;
     }
     ifs.seekg(0, ifs.beg);
+    if (!ifs) {
+        fprintf(stderr, "error: Cannot seek input file '%s'.\n", cfg.input.c_str());
+        return ERR;
+    }
 
-    std::vector<char> buf(size);
-    ifs.read(buf.data(), size);
-    auto data = std::string(buf.data(), size);
+    data.resize(static_cast<size_t>(size));
+    ifs.read(data.data(), size);
+    const auto bytesRead = ifs.gcount();
+    if (!ifs || bytesRead != size) {
+        fprintf(stderr, "error: Cannot read complete input file '%s' (expected %lld bytes, read %lld).\n",
+            cfg.input.c_str(), static_cast<long long>(size), static_cast<long long>(bytesRead));
+        return ERR;
+    }
 
     Hprof hprof;
     if (!hprof.Parse(data)) {
-        return false;
+        return ERR;
     }
 
     auto strings = hprof.GetStrings();
@@ -54,8 +67,18 @@ int Report::Execute(int argc, char **argv)
         for (auto stackTrace : samples.second.stackTraces) {
             stackTraceSamples.push_back({ std::vector<std::string>(), stackTrace.second });
             auto stackTraceIdx = stackTrace.first;
-            for (auto frameId : stackTraces[stackTraceIdx].frames) {
-                stackTraceSamples.back().stackTrace.push_back(strings[frames[frameId].name]);
+            auto trace = stackTraces.find(stackTraceIdx);
+            if (trace == stackTraces.end()) {
+                fprintf(stderr, "error: Sample references a missing stack trace (%u).\n", stackTraceIdx);
+                return ERR;
+            }
+            for (auto frameId : trace->second.frames) {
+                auto frame = frames.find(frameId);
+                if (frame == frames.end() || strings.find(frame->second.name) == strings.end()) {
+                    fprintf(stderr, "error: Stack trace references a missing frame or function name.\n");
+                    return ERR;
+                }
+                stackTraceSamples.back().stackTrace.push_back(strings.at(frame->second.name));
             }
         }
     }
