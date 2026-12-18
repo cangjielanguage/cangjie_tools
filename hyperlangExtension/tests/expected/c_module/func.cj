@@ -14,7 +14,7 @@ foreign func cfoo1(a: CPointer<Int32>): Unit
 
 foreign func cfoo2(a: VArray<Int32, $3>): Unit
 
-foreign func main_(argc: Int32, argv: VArray<CString, $0>): Int32
+foreign func `main`(argc: Int32, argv: VArray<CString, $0>): Int32
 
 public type callback = CFunc<(arg1: Int32) -> Unit>
 
