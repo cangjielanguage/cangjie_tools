@@ -16,6 +16,8 @@
 #include <sys/ptrace.h>
 #include <sys/wait.h>
 #include <csignal>
+#include <cstdio>
+#include <limits>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -37,8 +39,7 @@
  * and the rest is the ring-buffer pages, so the ring-buffer size should be 2^n pages.
  */
 static constexpr uint64_t RBUF_SIZE = 256 * PAGE_SIZE;
-static const std::string TMP_SAMPLE_DATA_DIR = "./cjprof-logs";
-static const std::string TMP_SAMPLE_DATA_FILE_PREFIX = "./cjprof-logs/cjprof-cpu-sample-data-";
+static const std::string TMP_SAMPLE_DATA_FILE_PREFIX = "cjprof-cpu-sample-data-";
 
 static bool ContTracee(pid_t pid, int sig)
 {
@@ -51,10 +52,15 @@ static bool ContTracee(pid_t pid, int sig)
 
 bool LinuxRecorder::Start()
 {
-    if (!createDirIfNotExists(TMP_SAMPLE_DATA_DIR)) {
+    if (!CreateSampleDirectory()) {
         return false;
     }
     m_stop = false;
+    m_sampleFailed = false;
+    m_pids.clear();
+    m_mmaps.clear();
+    m_symbols.clear();
+    m_dylibBases.clear();
     for (auto pid : TraceProcess()) {
         ptrace(PTRACE_SETOPTIONS, pid, nullptr, PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT);
         Start(pid);
@@ -111,27 +117,37 @@ bool LinuxRecorder::Start()
         wait(nullptr);
     }
 
-    MergeSampleData();
-    deleteDirIfExists(TMP_SAMPLE_DATA_DIR);
-
-    return true;
+    bool success = false;
+    try {
+        success = !m_sampleFailed && MergeSampleData();
+    } catch (const std::exception &error) {
+        fprintf(stderr, "error: Cannot merge sampling data: %s.\n", error.what());
+    }
+    if (success) {
+        CleanupSampleDirectory();
+    } else {
+        fprintf(stderr, "error: Sampling data retained in '%s'.\n", m_sampleDirectory.c_str());
+        close(m_sampleDirectoryFd);
+        m_sampleDirectoryFd = -1;
+    }
+    return success;
 }
 
-bool LinuxRecorder::createDirIfNotExists(const std::string& dirPath)
+bool LinuxRecorder::CreateSampleDirectory()
 {
-    struct stat sb;
-    if (stat(dirPath.c_str(), &sb) == 0) {
-        if (S_ISDIR(sb.st_mode)) {
-            return true; // Directory already exists
-        }
-    }
-
-    mode_t mode = 0755;
-    if (mkdir(dirPath.c_str(), mode) == -1) {
-        fprintf(stderr, "error: create directory (%s) failed.\n", dirPath.c_str());
+    // Use a fresh private directory in the caller's working directory.
+    char path[] = "./cjprof-logs-XXXXXX";
+    if (mkdtemp(path) == nullptr) {
+        fprintf(stderr, "error: Cannot create private sampling directory (%d).\n", errno);
         return false;
     }
-
+    m_sampleDirectory = path;
+    m_sampleDirectoryFd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (m_sampleDirectoryFd < 0) {
+        fprintf(stderr, "error: Cannot open sampling directory '%s' (%d).\n", path, errno);
+        rmdir(path);
+        return false;
+    }
     return true;
 }
 
@@ -155,12 +171,14 @@ void LinuxRecorder::SampleThreadEntry(pid_t pid)
 
     int fd = static_cast<int>(syscall(__NR_perf_event_open, &attr, pid, -1, -1, 0));
     if (fd < 0) {
+        m_sampleFailed = true;
         fprintf(stderr, "error: Open perf event failed (%d).\n", errno);
         return;
     }
 
     auto addr = mmap(0, PAGE_SIZE + RBUF_SIZE, PROT_READ, MAP_SHARED, fd, 0);
     if (addr == MAP_FAILED) {
+        m_sampleFailed = true;
         fprintf(stderr, "error: No memory enough for sample data.\n");
         close(fd);
         return;
@@ -174,11 +192,26 @@ void LinuxRecorder::SampleThreadEntry(pid_t pid)
 
     signal(SIGIO, [](int sig) { (void)sig; });
 
-    ioctl(fd, PERF_EVENT_IOC_RESET, 0);
-    ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+    if (ioctl(fd, PERF_EVENT_IOC_RESET, 0) < 0 || ioctl(fd, PERF_EVENT_IOC_ENABLE, 0) < 0) {
+        fprintf(stderr, "error: Cannot enable perf event (%d).\n", errno);
+        m_sampleFailed = true;
+        munmap(addr, PAGE_SIZE + RBUF_SIZE);
+        close(fd);
+        return;
+    }
 
-    std::ofstream ofs(TMP_SAMPLE_DATA_FILE_PREFIX + std::to_string(pid));
-    if (!ofs.fail()) {
+    std::string name = TMP_SAMPLE_DATA_FILE_PREFIX + std::to_string(pid);
+    int sampleFd = openat(m_sampleDirectoryFd, name.c_str(),
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    FILE *sample = sampleFd < 0 ? nullptr : fdopen(sampleFd, "wb");
+    if (sample != nullptr) {
+        auto writeSample = [&](const char *data, size_t size) {
+            if (size != 0 && fwrite(data, 1, size, sample) != size) {
+                m_sampleFailed = true;
+                return false;
+            }
+            return true;
+        };
         auto rinfo = (const perf_event_mmap_page *)addr;
         std::string_view rbuf((const char *)addr + PAGE_SIZE, RBUF_SIZE);
         uint64_t last = 0;
@@ -186,17 +219,29 @@ void LinuxRecorder::SampleThreadEntry(pid_t pid)
             uint64_t head = rinfo->data_head % RBUF_SIZE;
             uint64_t tail = last;
             if (head >= tail) {
-                ofs.write(rbuf.data() + tail, head - tail);
+                if (!writeSample(rbuf.data() + tail, head - tail)) {
+                    break;
+                }
             } else {
-                ofs.write(rbuf.data() + tail, RBUF_SIZE - tail);
-                ofs.write(rbuf.data(), head);
+                if (!writeSample(rbuf.data() + tail, RBUF_SIZE - tail) ||
+                    !writeSample(rbuf.data(), head)) {
+                    break;
+                }
             }
 
             last = head;
             usleep(1);
         }
 
-        ofs.close();
+        if (fclose(sample) != 0) {
+            m_sampleFailed = true;
+        }
+    } else {
+        if (sampleFd >= 0) {
+            close(sampleFd);
+        }
+        m_sampleFailed = true;
+        fprintf(stderr, "error: Cannot create sampling file '%s' (%d).\n", name.c_str(), errno);
     }
 
     ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
@@ -234,7 +279,7 @@ static std::string GetSymNameByAddr(const std::vector<Symbol> &syms, uint64_t ad
     return "";
 }
 
-void LinuxRecorder::MergeSampleData()
+bool LinuxRecorder::MergeSampleData()
 {
     printf("Generating sampling data...\n");
     for (auto mmap : m_mmaps) {
@@ -255,39 +300,51 @@ void LinuxRecorder::MergeSampleData()
 
     Hprof hprof;
     for (auto pid : m_pids) {
-        std::string file = TMP_SAMPLE_DATA_FILE_PREFIX + std::to_string(pid);
-        std::ifstream ifs(file);
-        if (ifs.fail()) {
-            continue;
+        std::string name = TMP_SAMPLE_DATA_FILE_PREFIX + std::to_string(pid);
+        int fd = openat(m_sampleDirectoryFd, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) {
+            fprintf(stderr, "error: Cannot open sampling file '%s' (%d).\n", name.c_str(), errno);
+            return false;
         }
-
-        ifs.seekg(0, ifs.end);
-        auto pos = ifs.tellg();
-        if (pos < 0) {
-            fprintf(stderr, "error: Cannot determine '%s' file size.\n", file.c_str());
-            continue;
+        struct stat info = {};
+        if (fstat(fd, &info) < 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() ||
+            info.st_nlink != 1 || (info.st_mode & 0077) != 0 || info.st_size < 0 ||
+            static_cast<uintmax_t>(info.st_size) > std::numeric_limits<size_t>::max()) {
+            fprintf(stderr, "error: Invalid sampling file '%s'.\n", name.c_str());
+            close(fd);
+            return false;
         }
-        uint64_t size = static_cast<uint64_t>(pos);
+        // Own the descriptor across allocations and decoding, including exceptions.
+        auto closer = [](FILE *file) { fclose(file); };
+        std::unique_ptr<FILE, decltype(closer)> input(fdopen(fd, "rb"), closer);
+        if (!input) {
+            close(fd);
+            return false;
+        }
+        size_t size = static_cast<size_t>(info.st_size);
         auto data = std::make_unique<char[]>(size);
-
-        ifs.seekg(0, ifs.beg);
-        ifs.read(data.get(), size);
-        ifs.close();
-
-        unlink(file.c_str());
+        if (size != 0 && fread(data.get(), 1, size, input.get()) != size) {
+            fprintf(stderr, "error: Cannot read complete sampling file '%s'.\n", name.c_str());
+            return false;
+        }
 
         AnalyzeSampleData(hprof, std::move(data), size);
     }
 
-    std::ofstream ofs(m_cfg.output);
-    if (ofs.fail()) {
+    auto data = hprof.GenData();
+    std::ofstream output(m_cfg.output, std::ios::binary);
+    if (!output) {
         fprintf(stderr, "error: Create out file '%s' failed.\n", m_cfg.output.c_str());
-        return;
+        return false;
     }
 
-    auto data = hprof.GenData();
-    ofs.write(data.data(), data.size());
-    ofs.close();
+    output.write(data.data(), data.size());
+    output.close();
+    if (output.fail()) {
+        fprintf(stderr, "error: Cannot finish output file '%s'.\n", m_cfg.output.c_str());
+        return false;
+    }
+    return true;
 }
 
 void LinuxRecorder::AnalyzeSampleData(Hprof &hprof, std::unique_ptr<char[]> data, size_t size)
@@ -346,15 +403,20 @@ void LinuxRecorder::AnalyzeSampleData(Hprof &hprof, std::unique_ptr<char[]> data
     }
 }
 
-void LinuxRecorder::deleteDirIfExists(const std::string& dirPath)
+void LinuxRecorder::CleanupSampleDirectory()
 {
-    struct stat sb;
-    if (stat(dirPath.c_str(), &sb) == 0) {
-        if (S_ISDIR(sb.st_mode)) {
-            rmdir(dirPath.c_str());
+    for (auto pid : m_pids) {
+        std::string name = TMP_SAMPLE_DATA_FILE_PREFIX + std::to_string(pid);
+        if (unlinkat(m_sampleDirectoryFd, name.c_str(), 0) != 0 && errno != ENOENT) {
+            fprintf(stderr, "warning: Cannot remove sampling file '%s' (%d).\n", name.c_str(), errno);
         }
     }
-    return;
+    close(m_sampleDirectoryFd);
+    m_sampleDirectoryFd = -1;
+    if (rmdir(m_sampleDirectory.c_str()) != 0) {
+        fprintf(stderr, "warning: Cannot remove sampling directory '%s' (%d).\n",
+            m_sampleDirectory.c_str(), errno);
+    }
 }
 
 

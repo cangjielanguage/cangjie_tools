@@ -55,15 +55,19 @@ private:
 
     LinuxRecorder() = default;
     void SampleThreadEntry(pid_t pid);
-    void MergeSampleData();
+    bool MergeSampleData();
     void AnalyzeSampleData(Hprof &hprof, std::unique_ptr<char[]> data, size_t size);
     void Start(pid_t pid);
     void Stop(pid_t pid);
     bool IsSampleThreadStopRequested(pid_t pid);
     void HandleProcessMaps(pid_t pid);
     std::vector<pid_t> TraceProcess();
-    bool createDirIfNotExists(const std::string& dirPath);
-    void deleteDirIfExists(const std::string& dirPath);
+    bool CreateSampleDirectory();
+    void CleanupSampleDirectory();
+
+    std::string m_sampleDirectory;
+    int m_sampleDirectoryFd = -1;
+    std::atomic<bool> m_sampleFailed{false};
 
     std::atomic<bool> m_stop{false};
     std::vector<pid_t> m_pids;
