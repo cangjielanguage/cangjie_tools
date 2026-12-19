@@ -199,7 +199,8 @@ public:
             }
             std::string endStr = ".cj";
             std::string normalizePath = FileUtil::Normalize(stringPath);
-            if (std::equal(endStr.rbegin(), endStr.rend(), stringPath.rbegin()) &&
+            if (stringPath.size() >= endStr.size() &&
+                std::equal(endStr.rbegin(), endStr.rend(), stringPath.rbegin()) &&
                 (sm->GetSource(diagnostic.start.fileID).path.find(normalizePath) != std::string::npos) &&
                 std::to_string(diagnostic.start.line) == stringLine) {
                 return false;
