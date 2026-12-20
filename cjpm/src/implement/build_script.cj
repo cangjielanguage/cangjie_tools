@@ -120,27 +120,23 @@ public func makeScriptConfig(modulePath: String, debug: Bool, verbose: Bool, cro
 func runScriptExe(scriptConfig: ScriptConfig, commandArg: String): Bool {
     var cmd = ""
     var exePath = ""
-    var env = HashMap<String, String>()
+    let envBuilder: EnvironmentBuilder
     if (RUN_SCRIPT_CMD_MAP.contains(scriptConfig.moduleName)) {
-        (cmd, exePath, env) = RUN_SCRIPT_CMD_MAP[scriptConfig.moduleName]
+        (cmd, exePath, envBuilder) = RUN_SCRIPT_CMD_MAP[scriptConfig.moduleName]
         if (scriptConfig.isVerbose) {
             println("${cmd} ${commandArg}")
         }
     } else {
         exePath = scriptConfig.scriptExe
-        let envBuilder = getEnvBuilder(scriptConfig.scriptLdPath)
+        envBuilder = getEnvBuilder(scriptConfig.scriptLdPath)
         let originalEnv = getVariables()
         if (scriptConfig.isVerbose) {
             cmd = "Run build script: ${getCmdStr(envBuilder.asCliStrings(originalEnv), exePath, ArrayList<String>())}"
             println("${cmd} ${commandArg}")
         }
-        env = envBuilder.finish(HashMap<String, String>())
-        for ((name,value) in env) {
-            env[name] = value + SPLIT_ENV
-        }
-        RUN_SCRIPT_CMD_MAP.add(scriptConfig.moduleName, (cmd, exePath, env))
+        RUN_SCRIPT_CMD_MAP.add(scriptConfig.moduleName, (cmd, exePath, envBuilder))
     }
-    let (flag, outInfo, errInfo) = execWithOutput(exePath, ArrayList<String>([commandArg]), envMap: env,
+    let (flag, outInfo, errInfo) = execWithOutput(exePath, ArrayList<String>([commandArg]), envBuilder: envBuilder,
         workingDirectory: Path(scriptConfig.modulePath), spawnForScript: true)
     let output: String = errInfo + outInfo
     try {
@@ -359,7 +355,7 @@ func getEnvBuilder(ldPath: HashSet<String>): EnvironmentBuilder {
     return envBuilder
 }
 
-func getCompileArgs(scriptConfig: ScriptConfig, buildConfig: BuildConfig): Option<(HashMap<String, String>, ArrayList<String>)> {
+func getCompileArgs(scriptConfig: ScriptConfig, buildConfig: BuildConfig): Option<(EnvironmentBuilder, ArrayList<String>)> {
     var cmd: String = "\"${scriptConfig.scriptPath}\""
     for (p in buildConfig.globalConfig.cjPathList) {
         if (directoryExists(p)) {
@@ -383,11 +379,7 @@ func getCompileArgs(scriptConfig: ScriptConfig, buildConfig: BuildConfig): Optio
         println("Compiling build script of `${scriptConfig.moduleName}`: ${getCmdStr(envBuilder.asCliStrings(originalEnv), COMPILE_TOOL, cmdArgs)}")
     }
 
-    let env = envBuilder.finish(HashMap<String, String>())
-    for ((name,value) in env) {
-        env[name] = value + SPLIT_ENV
-    }
-    return (env, cmdArgs)
+    return (envBuilder, cmdArgs)
 }
 
 func getScriptIncremental(scriptConfig: ScriptConfig): String {
@@ -434,8 +426,9 @@ func makeScriptExe(scriptConfig: ScriptConfig, buildConfig: BuildConfig): Bool {
         return false
     }
 
-    let (envs, args) = getCompileArgs(scriptConfig, buildConfig) ?? return false
-    let (flag, outInfo, errInfo) = execWithOutput(COMPILE_TOOL, args, envMap: envs, spawnForScript: true)
+    let (envBuilder, args) = getCompileArgs(scriptConfig, buildConfig) ?? return false
+    let (flag, outInfo, errInfo) = execWithOutput(COMPILE_TOOL, args,
+        envBuilder: envBuilder, spawnForScript: true)
 
     if (!outInfo.isEmpty()) {
         println(outInfo)
