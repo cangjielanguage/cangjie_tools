@@ -19,8 +19,8 @@ public const f: Int64 = 0
 
 public const g: UInt64 = 0
 
-public const x: Float32 = 1.000000
+public const x: Float32 = 0x1.0000000000000p0
 
-public const e: Float64 = 1.000000
+public const e: Float64 = 0x1.0000000000000p0
 
 public const MAX: Int32 = 10

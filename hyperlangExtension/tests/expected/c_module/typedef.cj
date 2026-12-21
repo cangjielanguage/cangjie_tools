@@ -7,8 +7,4 @@ package my_module
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 public type Byte_ = UInt8
 
-public const byte1: Byte = 97
-
-public const byte2: Byte = 98
-
 public type byte = UInt8

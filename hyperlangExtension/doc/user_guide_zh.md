@@ -42,8 +42,15 @@ hle -b ${CANGJIE_HOME}/tools/dtsparser/node_modules/.bin/cjbind -c --module-name
 
 其中`-b`参数用于指定cjbind二进制文件的路径，cjbind下载地址如下：
 
-- Linux: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.3.7/cjbind-linux-x64-static'
-- Windows: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.3.7/cjbind-windows-x64-static.exe'
-- MacOS: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.3.7/cjbind-darwin-arm64-static'
+- Linux: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.4.0/cjbind-linux-x64-static'
+- Windows: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.4.0/cjbind-windows-x64-static.exe'
+- MacOS: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.4.0/cjbind-darwin-arm64-static'
 
 `--clang-args`参数是会被直接传递给clang的参数，在参数值内可用-I指定头文件搜索路径。系统头文件路径程序会自动搜索，用户自定义的头文件路径需要显式指定。
+
+cjbind 生成规则说明：
+
+- 只有 `const` 全局变量生成对应的仓颉常量；非 `const` 或 `volatile` 全局变量跳过并输出告警；
+- 浮点常量使用十六进制浮点字面量表示；
+- 名为 `main` 的 C 函数生成转义标识符 `` `main` ``；
+- Windows 目标下 `long` 类型映射为 `Int32` / `UInt32`，Linux 与 macOS 下映射为 `Int64` / `UInt64`。

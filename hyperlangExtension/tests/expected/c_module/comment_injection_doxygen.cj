@@ -84,11 +84,7 @@ public type D14Color = UInt32
 public const D19_MAX: Int32 = 100
 
 // D20: const 变量前的 /// 注释，载荷 */。
-public const D20_PI: Float64 = 3.140000
-
-// D21: 非 const 全局变量前的 Doxygen 块注释，载荷 /*。
-//      非 const 变量走 VarRawString 路径，声明原文进入块注释。
-public const D21Counter: Int32 = 0
+public const D20_PI: Float64 = 0x1.91eb851eb851fp1
 
 // D22: 函数指针 typedef 前的 /// 注释，载荷 */。
 public type D22Callback = CFunc<(a: Int32, b: Int32) -> Int32>

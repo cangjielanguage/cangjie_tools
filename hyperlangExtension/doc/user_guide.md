@@ -42,8 +42,15 @@ hle -b ${CANGJIE_HOME}/tools/dtsparser/node_modules/.bin/cjbind -c --module-name
 
 The `-b` parameter is used to specify the path to the cjbind binary file. The cjbind download link is as follows:
 
-- Linux: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.3.7/cjbind-linux-x64-static'
-- Windows: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.3.7/cjbind-windows-x64-static.exe'
-- MacOS: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.3.7/cjbind-darwin-arm64-static'
+- Linux: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.4.0/cjbind-linux-x64-static'
+- Windows: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.4.0/cjbind-windows-x64-static.exe'
+- MacOS: 'https://gitcode.com/Cangjie-TPC/cjbind/releases/download/v0.4.0/cjbind-darwin-arm64-static'
 
 The `--clang-args` parameter is directly passed to clang, and the -I option can be used within its value to specify header file search paths. System header file paths are searched automatically by the program, while user-defined header file paths need to be explicitly specified.
+
+cjbind generation rules:
+
+- Only `const` global variables are generated as Cangjie constants; mutable or volatile global variables are skipped with a warning.
+- Floating-point constants are emitted as hexadecimal floating literals.
+- A C function named `main` is emitted as the escaped identifier `` `main` ``.
+- On Windows, `long` maps to `Int32` / `UInt32`; on Linux and macOS, it maps to `Int64` / `UInt64`.
