@@ -180,6 +180,23 @@ public func fileExists(path: Path): Bool {
     return false
 }
 
+// A case-insensitive lookup alone cannot tell how the file is named on disk.
+public func fileExistsWithExactName(path: Path): Bool {
+    if (!fileExists(path)) {
+        return false
+    }
+    try {
+        for (entry in Directory.readFrom(path.parent)) {
+            if (entry.path.fileName == path.fileName) {
+                return true
+            }
+        }
+    } catch (e: FSException) {
+        eprintln("Error: cannot list directory '${path.parent}': ${e.message}")
+    }
+    return false
+}
+
 // Check whether path is an existing directory, following symbolic links when necessary.
 public func directoryExists(path: String): Bool {
     if (!exists(path)) {

@@ -451,20 +451,12 @@ func printBundle(logStr: String, isVerbose: Bool): Unit {
     }
 }
 
-@When [os == "Linux"]
 func verifyReadme(): Bool {
-    return fileExists(getPath(DIR_CURRENT, README_FILE)) || fileExists(getPath(DIR_CURRENT, README_ZH_FILE))
-}
-
-@When [os != "Linux"]
-func verifyReadme(): Bool {
-    let fileList = getFileList(DIR_CURRENT)
-    for (fileInfo in fileList) {
-        if (Path(fileInfo.path.toString()).fileName == README_FILE || Path(fileInfo.path.toString()).fileName == README_ZH_FILE) {
-            return true
-        }
+    let root = Path(DIR_CURRENT)
+    if (fileExistsWithExactName(root.join(README_FILE))) {
+        return true
     }
-    return false
+    return fileExistsWithExactName(root.join(README_ZH_FILE))
 }
 
 // uncompress cjp package
@@ -478,7 +470,8 @@ func uncompressCjp(org: String, name: String, version: String, buffer: Array<UIn
     let cjpTempPath = Path(repositoryTempPath).join("${finalDirName}.cjp")
     try {
         // prepare base directory
-        if (!deleteDirectory(repositoryTempPath) || !createDirectory(repositoryTempPath)) {
+        let ready = if (deleteDirectory(repositoryTempPath)) { createDirectory(repositoryTempPath) } else { false }
+        if (!ready) {
             return (false, "${finalDirName} load failed with error while uncompressing and saving repository cache")
         }
 

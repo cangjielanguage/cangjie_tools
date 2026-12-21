@@ -127,17 +127,17 @@ public func readConfigToml(file: Path): SettingsConfig {
 
 public func loadConfigInfo(): SettingsConfig {
     // Read the configuration file based on priority.
-    if (fileExists(Path(DIR_CURRENT).join(REPO_CONFIG_FILE_NAME))) {
+    if (fileExistsWithExactName(Path(DIR_CURRENT).join(REPO_CONFIG_FILE_NAME))) {
         return readConfigToml(Path(DIR_CURRENT).join(REPO_CONFIG_FILE_NAME))
     }
 
-    if (fileExists(Path(DEFAULT_CONFIG_LOCATION).join(".cjpm").join(REPO_CONFIG_FILE_NAME))) {
+    if (fileExistsWithExactName(Path(DEFAULT_CONFIG_LOCATION).join(".cjpm").join(REPO_CONFIG_FILE_NAME))) {
         return readConfigToml(Path(DEFAULT_CONFIG_LOCATION).join(".cjpm").join(REPO_CONFIG_FILE_NAME))
     }
 
     var res = SettingsConfig()
     let cj_home: String = getVariable("CANGJIE_HOME") ?? return res
-    if (fileExists(Path(cj_home).join("tools").join("config").join(REPO_CONFIG_FILE_NAME))) {
+    if (fileExistsWithExactName(Path(cj_home).join("tools").join("config").join(REPO_CONFIG_FILE_NAME))) {
         res = readConfigToml(Path(cj_home).join("tools").join("config").join(REPO_CONFIG_FILE_NAME))
         let globalCjpmConfig = getVariable("CJPM_CONFIG") ?? return res
         println("Warning: the functionality of 'CJPM_CONFIG' will be deprecated, " +
