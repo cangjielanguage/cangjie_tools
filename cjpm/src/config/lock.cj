@@ -341,6 +341,10 @@ func deserializeLockDeps(dm: DataModel, version: UInt64): HashMap<String, DepInf
     return result
 }
 
+public func isFullGitCommit(commit: String): Bool {
+    return (commit.size == 40 || commit.size == 64) && Regex("[^0-9a-fA-F]").find(commit).isNone()
+}
+
 func validateLockSource(dep: DepInfo): Unit {
     let source = dep.source ?? throw Exception("missing source in v1 lock entry")
     if (source.startsWith("registry+")) {
@@ -384,7 +388,7 @@ public func gitLockSource(dep: DepInfo): String {
     } else if (let Some(tag) <- dep.tag) {
         "?tag=" + encodeLockRef(tag)
     } else { "" }
-    return "git+${dep.git.getOrThrow()}${selector}#${dep.commitId.getOrThrow()}"
+    return "git+${dep.git.getOrThrow()}${selector}#${dep.commitId.getOrThrow().toAsciiLower()}"
 }
 
 func encodeLockRef(ref: String): String {

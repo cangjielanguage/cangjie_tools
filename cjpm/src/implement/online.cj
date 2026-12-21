@@ -51,10 +51,8 @@ func checkGitWorkspace(url: String, dependencyPath: String, targetCommit: String
     ?(String, String, Bool) {
     let tomlInfo: TomlInfo = loadModuleFile(dependencyPath) ?? return (dependencyPath, targetCommit, false)
     if (tomlInfo.isWorkSpaceConfig) {
-        let workspaceGitPath: String = gitStoragePath
-            .join("workspace-${url.hashCode().toString()}")
-            .join(targetCommit)
-            .toString()
+        let workspaceGitPath = prepareGitCachePath(gitStoragePath, "workspace-${url.hashCode()}", targetCommit, url) ??
+            return None
         if (!directoryExists(workspaceGitPath)) {
             try {
                 Directory.create(workspaceGitPath, recursive: true)

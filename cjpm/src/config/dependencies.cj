@@ -93,8 +93,8 @@ public class DepInfo <: Serializable<DepInfo> & Equatable<DepInfo> {
             let sameBranchSpecified = this.branch == other.branch
             let sameTagSpecified = this.tag == other.tag
             // for commitId it is ok to have one of them unspecified because it can be saved only in lock file
-            let sameCommitSpecified = this.commitId == other.commitId || this.commitId.isSome() !=
-                other.commitId.isSome()
+            let sameCommitSpecified = this.commitId.isNone() || other.commitId.isNone() ||
+                this.hasSameCommit(other)
             let sameGitSpecified = this.git.isSome() && checkGitUrl(this.git, other.git) && sameCommitSpecified &&
                 sameBranchSpecified && sameTagSpecified
             if (this.isGitDep() && !sameGitSpecified) {
@@ -164,9 +164,13 @@ public class DepInfo <: Serializable<DepInfo> & Equatable<DepInfo> {
         this.pathDepInGit = other.pathDepInGit
     }
 
+    private func hasSameCommit(other: DepInfo): Bool {
+        return this.commitId?.toAsciiLower() == other.commitId?.toAsciiLower()
+    }
+
     public operator func ==(other: DepInfo): Bool {
         this.version == other.version && this.path == other.path && this.git == other.git &&
-            this.commitId == other.commitId && this.branch == other.branch &&
+            this.hasSameCommit(other) && this.branch == other.branch &&
             this.tag == other.tag && this.outputType == other.outputType
     }
 

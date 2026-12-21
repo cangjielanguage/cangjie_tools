@@ -197,6 +197,8 @@ Key commands are described below:
 
 The module configuration file `cjpm.toml` defines basic information, dependencies, compile options, etc. `cjpm` primarily parses and executes based on this file.
 
+When pinning a Git dependency with `commitId` or using `cjpm install --git` with `--commit`, supply the full commit ID (40 or 64 hexadecimal digits, case-insensitive). Branch and tag names must be nonempty, must not start with `-`, and must follow Git naming rules for the respective reference type.
+
 Example configuration:
 
 ```toml
