@@ -60,9 +60,8 @@ void StructuralRuleGDCL02::CheckReturnValType(Ptr<Node> node)
     walker.Walk();
 }
 
-void StructuralRuleGDCL02::MatchPattern(ASTContext& ctx, Ptr<Node> node)
+void StructuralRuleGDCL02::MatchPattern(Ptr<Node> node)
 {
-    (void)ctx;
     CheckReturnValType(node);
 }
 } // namespace Cangjie::CodeCheck

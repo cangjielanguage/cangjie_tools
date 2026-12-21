@@ -21,6 +21,29 @@
 #include "rules/Rule.h"
 
 namespace Cangjie::CodeCheck {
+// PARSE runs before package AST contexts are available.
+class ParseRule : public Rule {
+public:
+    using Rule::Rule;
+
+    void DoAnalysis(CJLintCompilerInstance* instance) override
+    {
+        for (const auto& package : instance->GetSourcePackages()) {
+            if (!package->TestAttr(AST::Attribute::IMPORTED)) {
+                MatchPattern(package);
+            }
+        }
+    }
+
+protected:
+    virtual void MatchPattern(Ptr<AST::Node> node) = 0;
+
+    template <typename... Args> void Diagnose(const Args&... args)
+    {
+        diagEngine->Diagnose(args...);
+    }
+};
+
 class StructuralRule : public Rule {
 public:
     explicit StructuralRule(CodeCheckDiagnosticEngine *diagEngine) : Rule(diagEngine) {};

@@ -93,9 +93,8 @@ void StructuralRuleGSYN01::FindSyntax(Ptr<Cangjie::AST::Node> node)
     walker.Walk();
 }
 
-void StructuralRuleGSYN01::MatchPattern(ASTContext& ctx, Ptr<Node> node)
+void StructuralRuleGSYN01::MatchPattern(Ptr<Node> node)
 {
-    (void)ctx;
     if (CommonFunc::ReadJsonFileToJsonInfo(JSONPATH, ConfigContext::GetInstance(), jsonInfo) == ERR) {
         return;
     }
