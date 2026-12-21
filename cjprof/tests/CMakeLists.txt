@@ -11,6 +11,9 @@
 find_package(Threads REQUIRED)
 find_package(GTest REQUIRED)
 
+add_executable(cjprof_parse_pid_test test_parse_pid.cpp)
+add_test(NAME cjprof_parse_pid_test COMMAND cjprof_parse_pid_test)
+
 set(CJPROF_TEST_SRCS
     test_cjprof_smoke.cpp
     test_cjprof_expand.cpp

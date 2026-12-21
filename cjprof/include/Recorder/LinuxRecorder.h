@@ -57,7 +57,7 @@ private:
     void SampleThreadEntry(pid_t pid);
     bool MergeSampleData();
     void AnalyzeSampleData(Hprof &hprof, std::unique_ptr<char[]> data, size_t size);
-    void Start(pid_t pid);
+    bool Start(pid_t pid);
     void Stop(pid_t pid);
     bool IsSampleThreadStopRequested(pid_t pid);
     void HandleProcessMaps(pid_t pid);

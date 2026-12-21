@@ -10,6 +10,7 @@
 #include "Symbol/Elf.h"
 #include "Commands/Record.h"
 #include "Recorder/LinuxRecorder.h"
+#include "Utility/ParsePid.h"
 
 int Record::Execute(int argc, char **argv)
 {
@@ -107,14 +108,13 @@ bool Record::ParseArgs(int argc, char **argv, Recorder::Cfg &cfg)
 
             case 'p':
             {
-                cfg.mode = Recorder::Cfg::ATTACH;
-                char *endPtr = nullptr;
-                long pid_long = strtol(optarg, &endPtr, 10);
-                if (endPtr == optarg || *endPtr != '\0' || errno == ERANGE || pid_long <= 0) {
+                pid_t pid;
+                if (!ParsePid(optarg, pid)) {
                     fprintf(stderr, "error: Invalid pid '%s'.\n", optarg);
-                    break;
+                    return false;
                 }
-                cfg.pid = static_cast<pid_t>(pid_long);
+                cfg.pid = pid;
+                cfg.mode = Recorder::Cfg::ATTACH;
                 break;
             }
 

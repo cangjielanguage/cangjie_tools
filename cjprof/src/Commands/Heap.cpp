@@ -10,6 +10,7 @@
 #include <getopt.h>
 #include <fstream>
 #include <climits>
+#include "Utility/ParsePid.h"
 #include "Analyzer/HeapAnalyzer.h"
 #include "Commands/Heap.h"
 
@@ -145,14 +146,11 @@ bool Heap::ParseArgs(int argc, char **argv)
 
             case 'd':
             {
-                m_cfg.dump = true;
-                char *endPtr = nullptr;
-                long pid_long = strtol(optarg, &endPtr, 10);
-                if (endPtr == optarg || *endPtr != '\0' || errno == ERANGE || pid_long <= 0 || pid_long > INT_MAX) {
+                if (!ParsePid(optarg, m_cfg.pid)) {
                     fprintf(stderr, "error: Invalid pid '%s'.\n", optarg);
-                    break;
+                    return false;
                 }
-                m_cfg.pid = static_cast<pid_t>(pid_long);
+                m_cfg.dump = true;
                 break;
             }
 

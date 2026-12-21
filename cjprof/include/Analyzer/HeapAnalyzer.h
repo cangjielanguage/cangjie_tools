@@ -149,7 +149,7 @@ public:
     uint64_t hashid;
     std::string filePath;
     std::vector<Thread> threads;
-    uint32_t fileSize;
+    uint64_t fileSize;
 };
 
 class HeapAnalyzer : public Singleton<HeapAnalyzer> {
@@ -227,7 +227,7 @@ private:
     std::string m_data;
     Hprof m_hprof;
     std::vector<Thread> m_threads;
-    uint32_t m_fileSize;
+    uint64_t m_fileSize;
     std::string m_filePath;
     cjprof::SourceFingerprint m_sourceFp = {};
     bool m_sourceFpValid = false;
