@@ -163,9 +163,22 @@ func installProject(installConfig: InstallConfig): Bool {
     return buildConfig.globalConfig.isSkipScript || runScript(buildConfig.scriptConfig, Post, "install")
 }
 
+private func checkInstallModuleName(pkg: Package, configPath: String): Bool {
+    let name = if (pkg.organization.isEmpty()) {
+        pkg.name
+    } else {
+        pkg.name.removePrefix(pkg.organization + "::")
+    }
+    return nameCheck(name, configPath) && organizationCheck(pkg.organization, configPath)
+}
+
 func isSkipBuild(installConfig: InstallConfig): Bool {
     let tomlInfo: TomlInfo = loadModuleFile(installConfig.globalConfig.rootPath) ?? return false
     if (tomlInfo.isPkgConfig) {
+        if (!checkInstallModuleName(tomlInfo.pkg,
+            Path(installConfig.globalConfig.rootPath).join(CONFIG_FILE_NAME).toString())) {
+            return false
+        }
         COMMON_INFO.singleModuleName = tomlInfo.pkg.name
         COMMON_INFO.moduleVersionMap.add(tomlInfo.pkg.name, tomlInfo.pkg.version)
     } else {
@@ -188,9 +201,9 @@ func isSkipBuild(installConfig: InstallConfig): Bool {
     if (installConfig.verbose) {
         println("cjpm install: skip build, output is in '${installConfig.globalConfig.targetDir}'")
     }
-    let flag = installBinary(installConfig)
-    saveInstallList(installConfig.root)
-    return flag
+    let installed = installBinary(installConfig)
+    let saved = saveInstallList(installConfig.root)
+    return installed && saved
 }
 
 func installBinary(installConfig: InstallConfig): Bool {
