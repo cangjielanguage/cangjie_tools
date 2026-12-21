@@ -12,13 +12,13 @@ namespace Cangjie::CodeCheck {
 /**
  * G.DCL.01 避免遮盖（shadow）
  */
-class StructuralRuleGDCL02 : public StructuralRule {
+class StructuralRuleGDCL02 : public ParseRule {
 public:
-    explicit StructuralRuleGDCL02(CodeCheckDiagnosticEngine* diagEngine) : StructuralRule(diagEngine){};
+    explicit StructuralRuleGDCL02(CodeCheckDiagnosticEngine* diagEngine) : ParseRule(diagEngine){};
     ~StructuralRuleGDCL02() override = default;
 
 protected:
-    void MatchPattern(ASTContext& ctx, Ptr<Cangjie::AST::Node> node) override;
+    void MatchPattern(Ptr<Cangjie::AST::Node> node) override;
 
 private:
     void CheckReturnValType(Ptr<Cangjie::AST::Node> node);

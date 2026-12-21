@@ -14,13 +14,13 @@
 #include "rules/structural_rule_analysis/StructuralRule.h"
 
 namespace Cangjie::CodeCheck {
-class StructuralRuleGSYN01 : public StructuralRule {
+class StructuralRuleGSYN01 : public ParseRule {
 public:
-    explicit StructuralRuleGSYN01(CodeCheckDiagnosticEngine* diagEngine) : StructuralRule(diagEngine){};
+    explicit StructuralRuleGSYN01(CodeCheckDiagnosticEngine* diagEngine) : ParseRule(diagEngine){};
     ~StructuralRuleGSYN01() override = default;
 
 protected:
-    void MatchPattern(ASTContext& ctx, Ptr<Cangjie::AST::Node> node) override;
+    void MatchPattern(Ptr<Cangjie::AST::Node> node) override;
 
 private:
     nlohmann::json jsonInfo;
