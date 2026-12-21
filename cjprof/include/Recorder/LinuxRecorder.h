@@ -60,7 +60,7 @@ private:
     bool Start(pid_t pid);
     void Stop(pid_t pid);
     bool IsSampleThreadStopRequested(pid_t pid);
-    void HandleProcessMaps(pid_t pid);
+    bool HandleProcessMaps(pid_t pid);
     std::vector<pid_t> TraceProcess();
     bool CreateSampleDirectory();
     void CleanupSampleDirectory();

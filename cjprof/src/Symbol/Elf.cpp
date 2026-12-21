@@ -5,6 +5,7 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include <fstream>
+#include <limits>
 #include <memory>
 #include "Symbol/Elf.h"
 
@@ -24,12 +25,17 @@ std::vector<Symbol> Elf::ParseSymbols(const std::string &name)
     }
 
     ifs.seekg(0, ifs.end);
-    auto size = ifs.tellg();
-    if (size < 0) {
+    const std::streamoff size = ifs.tellg();
+    if (size < 0 || size > std::numeric_limits<std::streamsize>::max() ||
+        static_cast<uintmax_t>(size) > std::numeric_limits<size_t>::max()) {
         fprintf(stderr, "error: Cannot determine '%s' file size.\n", name.c_str());
         return {};
     }
     ifs.seekg(0, ifs.beg);
+    if (!ifs) {
+        fprintf(stderr, "error: Cannot seek ELF file '%s'.\n", name.c_str());
+        return {};
+    }
 
     size_t buf_size = static_cast<size_t>(size);
     if (buf_size < sizeof(Ehdr)) {
@@ -37,6 +43,10 @@ std::vector<Symbol> Elf::ParseSymbols(const std::string &name)
     }
     auto elf = std::make_unique<char[]>(buf_size);
     ifs.read(elf.get(), size);
+    if (!ifs || ifs.gcount() != size) {
+        fprintf(stderr, "error: Cannot read complete ELF file '%s'.\n", name.c_str());
+        return {};
+    }
 
     auto ehdr = (const Ehdr *)elf.get();
     if (!IsValidEhdr(ehdr)) {
@@ -89,7 +99,11 @@ Elf::Type Elf::GetType(const std::string &name)
         return Type::NONE;
     }
 
-    Ehdr ehdr = {{0}, 0};
-    ifs.read((char *)&ehdr, sizeof(ehdr));
-    return Type(ehdr.type);
+    Ehdr ehdr{};
+    ifs.read(reinterpret_cast<char *>(&ehdr), sizeof(ehdr));
+    if (!ifs || ifs.gcount() != static_cast<std::streamsize>(sizeof(ehdr)) || !IsValidEhdr(&ehdr) ||
+        ehdr.type > static_cast<uint16_t>(Type::CORE)) {
+        return Type::NONE;
+    }
+    return static_cast<Type>(ehdr.type);
 }

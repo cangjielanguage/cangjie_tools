@@ -71,7 +71,7 @@ static void PrintVersion()
 int main(int argc, char **argv)
 {
     InstallGcovFlushHandler();
-    if ((argc <= 1) || (std::string(argv[1]) == "--help")) {
+    if ((argc <= 1) || (std::string(argv[1]) == "-h") || (std::string(argv[1]) == "--help")) {
         PrintHelp();
         return 0;
     }
@@ -93,7 +93,7 @@ int main(int argc, char **argv)
         }
     }
 
+    std::cerr << "error: Unknown command '" << argv[1] << "'." << std::endl;
     PrintHelp();
-
-    return 0;
+    return Command::ERR;
 }

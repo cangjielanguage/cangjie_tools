@@ -20,7 +20,7 @@ public:
 
 private:
     Report() : Command("report") {}
-    bool ParseArgs(int argc, char **argv, Reporter::Cfg &cfg);
+    ParseResult ParseArgs(int argc, char **argv, Reporter::Cfg &cfg);
 };
 
 #endif // REPORT_H

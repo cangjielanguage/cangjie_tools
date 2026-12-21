@@ -4,9 +4,13 @@
 //
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
-#include <climits>
+#include <cerrno>
+#include <cinttypes>
+#include <cstdlib>
 #include <getopt.h>
 #include <fstream>
+#include <limits>
+#include <strings.h>
 #include "Symbol/Elf.h"
 #include "Commands/Record.h"
 #include "Recorder/LinuxRecorder.h"
@@ -15,8 +19,9 @@
 int Record::Execute(int argc, char **argv)
 {
     Recorder::Cfg cfg;
-    if (!ParseArgs(argc, argv, cfg)) {
-        return ERR;
+    const auto result = ParseArgs(argc, argv, cfg);
+    if (result != ParseResult::RUN) {
+        return result == ParseResult::HELP ? OK : ERR;
     }
 
     Recorder *recorder = &LinuxRecorder::GetInstance();
@@ -44,44 +49,55 @@ void Record::PrintHelp()
     printf("%s\n", help);
 }
 
-static void ParseFreq(const std::string &arg, uint64_t &freq)
+static bool ReadMaxFreq(uint64_t &maxFreq)
 {
-    uint64_t maxFreq = ULONG_MAX;
     std::ifstream ifs("/proc/sys/kernel/perf_event_max_sample_rate");
-    if (!ifs.fail()) {
-        std::string line;
-        std::getline(ifs, line);
-        maxFreq = std::stoul(line);
-
-        ifs.close();
+    std::string line;
+    if (!std::getline(ifs, line) || line.empty() || line.find_first_not_of("0123456789") != std::string::npos) {
+        return false;
     }
+    errno = 0;
+    const auto value = std::strtoull(line.c_str(), nullptr, 10);
+    if (errno == ERANGE || value == 0 || value > std::numeric_limits<uint64_t>::max()) {
+        return false;
+    }
+    maxFreq = static_cast<uint64_t>(value);
+    return true;
+}
 
-    if (arg == "max") {
+static bool ParseFreq(const char *arg, uint64_t &freq)
+{
+    uint64_t maxFreq = 0;
+    const bool hasMaxFreq = ReadMaxFreq(maxFreq);
+    if (strcasecmp(arg, "max") == 0) {
+        if (!hasMaxFreq) {
+            fprintf(stderr, "error: Cannot read a valid frequency from /proc/sys/kernel/perf_event_max_sample_rate.\n");
+            return false;
+        }
         freq = maxFreq;
-        printf("info: Using a maximum frequency rate of %lu Hz.\n", freq);
-
-        return;
+        printf("info: Using a maximum frequency rate of %" PRIu64 " Hz.\n", freq);
+        return true;
     }
-    
+
+    errno = 0;
     char *endPtr = nullptr;
-    long value = strtol(arg.c_str(), &endPtr, 10);
-    if (endPtr == arg.c_str() || *endPtr != '\0' || errno == ERANGE || value <= 0) {
-        value = static_cast<long>(freq);
-        printf("warning: Invalid frequency value, use the default value (%ld Hz).\n", value);
-        return;
-    }
-
-    if (value > static_cast<long>(maxFreq)) {
-        freq = maxFreq;
-        printf("warning: Maximum frequency rate (%lu Hz) exceeded, throttling from %ld Hz to %lu Hz.\n",
-            maxFreq, value, maxFreq);
-        return;
+    const long value = std::strtol(arg, &endPtr, 10);
+    if (endPtr == arg || *endPtr != '\0' || errno == ERANGE || value <= 0) {
+        printf("warning: Invalid frequency value, use the default value (%" PRIu64 " Hz).\n", freq);
+        return true;
     }
 
     freq = static_cast<uint64_t>(value);
+    if (hasMaxFreq && freq > maxFreq) {
+        freq = maxFreq;
+        printf("warning: Maximum frequency rate (%" PRIu64 " Hz) exceeded, throttling from %ld Hz to %" PRIu64
+            " Hz.\n",
+            maxFreq, value, maxFreq);
+    }
+    return true;
 }
 
-bool Record::ParseArgs(int argc, char **argv, Recorder::Cfg &cfg)
+Command::ParseResult Record::ParseArgs(int argc, char **argv, Recorder::Cfg &cfg)
 {
     static option longOpts[] = {
         { "freq", required_argument, nullptr, 'f' },
@@ -99,7 +115,9 @@ bool Record::ParseArgs(int argc, char **argv, Recorder::Cfg &cfg)
 
         switch (c) {
             case 'f':
-                ParseFreq(optarg, cfg.freq);
+                if (!ParseFreq(optarg, cfg.freq)) {
+                    return ParseResult::ERROR;
+                }
                 break;
 
             case 'o':
@@ -111,13 +129,16 @@ bool Record::ParseArgs(int argc, char **argv, Recorder::Cfg &cfg)
                 pid_t pid;
                 if (!ParsePid(optarg, pid)) {
                     fprintf(stderr, "error: Invalid pid '%s'.\n", optarg);
-                    return false;
+                    return ParseResult::ERROR;
                 }
                 cfg.pid = pid;
                 cfg.mode = Recorder::Cfg::ATTACH;
                 break;
             }
 
+            case 'h':
+                PrintHelp();
+                return ParseResult::HELP;
             default:
                 interrupted = true;
                 break;
@@ -131,8 +152,8 @@ bool Record::ParseArgs(int argc, char **argv, Recorder::Cfg &cfg)
 
     if (interrupted || (cfg.mode == Recorder::Cfg::INVALID)) {
         PrintHelp();
-        return false;
+        return ParseResult::ERROR;
     }
 
-    return true;
+    return ParseResult::RUN;
 }

@@ -17,7 +17,7 @@ class FlameGraph : public Reporter, public Singleton<FlameGraph> {
     friend Singleton<FlameGraph>;
 
 public:
-    void Report() override;
+    bool Report() override;
 
 private:
     /* 默认图片宽度 1200 px， 高度 16 px，字体大小 12，字体宽度 0.59 px，最小显示宽度 0.1 px */

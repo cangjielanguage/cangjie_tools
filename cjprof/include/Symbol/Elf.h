@@ -84,7 +84,8 @@ private:
             return false;
         }
         return ((ehdr->ident[0] == 0x7f) && (ehdr->ident[1] == 'E') &&
-            (ehdr->ident[2] == 'L') && (ehdr->ident[3] == 'F'));
+            (ehdr->ident[2] == 'L') && (ehdr->ident[3] == 'F') &&
+            (ehdr->ident[4] == 2) && (ehdr->ident[5] == 1)); // ELF64, little-endian
     }
 
     static SymType GetSymType(const Sym &sym)

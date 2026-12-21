@@ -15,6 +15,7 @@
 #include <sys/syscall.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <limits>
@@ -25,6 +26,7 @@
 #include <tuple>
 #include <regex>
 #include <ratio>
+#include <thread>
 #include <cxxabi.h>
 #include "Demangler/CangjieDemangle.h"
 #include "Symbol/Elf.h"
@@ -40,6 +42,37 @@
  */
 static constexpr uint64_t RBUF_SIZE = 256 * PAGE_SIZE;
 static const std::string TMP_SAMPLE_DATA_FILE_PREFIX = "cjprof-cpu-sample-data-";
+
+static bool WaitForChildExit(pid_t pid)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(2);
+    while (Clock::now() < deadline) {
+        int status = 0;
+        const pid_t waited = waitpid(pid, &status, WNOHANG);
+        if (waited == 0) {
+            std::this_thread::sleep_until(std::min(deadline, Clock::now() + std::chrono::milliseconds(10)));
+            continue;
+        }
+        if (waited == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            fprintf(stderr, "error: Cannot wait for child %d (%d).\n", pid, errno);
+            return false;
+        }
+        if (WIFEXITED(status) || WIFSIGNALED(status)) {
+            return true;
+        }
+        const int sig = (status >> 16) != 0 ? 0 : WSTOPSIG(status);
+        if (WIFSTOPPED(status) && ptrace(PTRACE_CONT, pid, nullptr, sig) == -1 && errno != ESRCH) {
+            fprintf(stderr, "error: Cannot resume stopping child %d (%d).\n", pid, errno);
+            return false;
+        }
+    }
+    fprintf(stderr, "error: Timed out waiting for child %d to exit.\n", pid);
+    return false;
+}
 
 static bool ContTracee(pid_t pid, int sig)
 {
@@ -74,14 +107,22 @@ bool LinuxRecorder::Start()
         }
     }
 
-    signal(SIGINT, [](int sig) {
-        LinuxRecorder::GetInstance().Stop();
+    const pid_t launchPid = m_cfg.mode == Cfg::LAUNCH ? tracedPids.front() : -1;
+    bool launchReaped = false;
+    pid_t reapedWakeup = -1;
+    static std::atomic<pid_t> wakeupPid{-1};
+    static_assert(std::atomic<pid_t>::is_always_lock_free);
+    wakeupPid = -1;
+    auto previousHandler = signal(SIGINT, [](int sig) {
         signal(sig, SIG_DFL);
 
         /* Create a child process that exits immediately to wake up the `wait()` system call in the following loop. */
-        if (fork() == 0) {
+        const pid_t child = fork();
+        if (child == 0) {
             _exit(0);
         }
+        wakeupPid = child;
+        LinuxRecorder::GetInstance().Stop();
     });
 
     /* Check the stop event by status */
@@ -97,7 +138,15 @@ bool LinuxRecorder::Start()
             traceFailed = true;
             break;
         }
-        if (traceEventChecker(status, PTRACE_EVENT_CLONE)) {
+        if (WIFEXITED(status) || WIFSIGNALED(status)) {
+            if (pid == launchPid) {
+                launchReaped = true;
+            }
+            if (std::find(m_pids.begin(), m_pids.end(), pid) == m_pids.end()) {
+                reapedWakeup = pid;
+            }
+            Stop(pid);
+        } else if (traceEventChecker(status, PTRACE_EVENT_CLONE)) {
             unsigned long eventMessage = 0;
             if (ptrace(PTRACE_GETEVENTMSG, pid, nullptr, &eventMessage) == -1) {
                 fprintf(stderr, "error: ptrace(PTRACE_GETEVENTMSG) failed for pid %d (%d).\n", pid, errno);
@@ -111,7 +160,7 @@ bool LinuxRecorder::Start()
             if (eventMessage != 0 && !Start(static_cast<pid_t>(eventMessage))) {
                 traceFailed = true;
             }
-        } else if (traceEventChecker(status, PTRACE_EVENT_EXIT) || WIFEXITED(status) || WIFSIGNALED(status)) {
+        } else if (traceEventChecker(status, PTRACE_EVENT_EXIT)) {
             Stop(pid);
         } else if (WIFSTOPPED((unsigned int)status)) {
             int sig = WSTOPSIG((unsigned int)status);
@@ -129,9 +178,20 @@ bool LinuxRecorder::Start()
         Stop(m_sampleThreads.begin()->first);
     }
 
-    if (m_stop && (m_cfg.mode == LinuxRecorder::Cfg::LAUNCH)) {
-        kill(m_pids[0], SIGTERM);
-        wait(nullptr);
+    if (previousHandler != SIG_ERR) {
+        signal(SIGINT, previousHandler);
+    }
+    if (m_stop && launchPid > 0 && !launchReaped) {
+        if (kill(launchPid, SIGTERM) == -1 && errno != ESRCH) {
+            fprintf(stderr, "error: Cannot terminate child %d (%d).\n", launchPid, errno);
+            traceFailed = true;
+        } else if (!WaitForChildExit(launchPid)) {
+            traceFailed = true;
+        }
+    }
+    const pid_t wakeup = wakeupPid.load();
+    if (wakeup > 0 && wakeup != reapedWakeup && !WaitForChildExit(wakeup)) {
+        traceFailed = true;
     }
 
     bool merged = false;
@@ -398,9 +458,15 @@ void LinuxRecorder::AnalyzeSampleData(Hprof &hprof, std::unique_ptr<char[]> data
             if (addr == 0) {
                 break;
             }
+            if (addr >= PERF_CONTEXT_MAX) {
+                continue;
+            }
 
             auto mmap = std::lower_bound(m_mmaps.begin(), m_mmaps.end(), Mmap({ addr, 1, "", false }));
             if (mmap == m_mmaps.end() || addr < mmap->addr) {
+                std::ostringstream frame;
+                frame << "[unknown@0x" << std::hex << addr << "]";
+                callChain.push_back(frame.str());
                 continue;
             }
 
@@ -469,8 +535,9 @@ void LinuxRecorder::Stop(pid_t pid)
         return;
     }
 
-    if (pid == m_pids[0]) {
-        HandleProcessMaps(pid);
+    if (pid == m_pids[0] && !HandleProcessMaps(pid)) {
+        fprintf(stderr, "warning: Cannot read process maps for pid %d. Unresolved frames will show raw addresses.\n",
+            pid);
     }
 
     {
@@ -485,11 +552,11 @@ void LinuxRecorder::Stop(pid_t pid)
     ptrace(PTRACE_DETACH, pid, nullptr, nullptr);
 }
 
-void LinuxRecorder::HandleProcessMaps(pid_t pid)
+bool LinuxRecorder::HandleProcessMaps(pid_t pid)
 {
     std::ifstream ifs("/proc/" + std::to_string(pid) + "/maps");
     if (ifs.fail()) {
-        return;
+        return false;
     }
 
     std::vector<std::string> lines;
@@ -498,8 +565,7 @@ void LinuxRecorder::HandleProcessMaps(pid_t pid)
         lines.push_back(line);
     }
     if (ifs.bad() || (ifs.fail() && !ifs.eof())) {
-        fprintf(stderr, "error: Cannot read process maps for pid %d.\n", pid);
-        return;
+        return false;
     }
 
     ifs.close();
@@ -527,6 +593,7 @@ void LinuxRecorder::HandleProcessMaps(pid_t pid)
             m_mmaps.push_back({ start, end - start, name, Elf::GetType(name) == Elf::Type::DYN });
         }
     }
+    return true;
 }
 
 static std::vector<pid_t> GetSubPid(pid_t pid)
