@@ -7,9 +7,9 @@
 package cjpm.implement
 
 import std.collection.*
+import std.env.getVariable
 import std.fs.*
 import std.regex.*
-import std.env.*
 import cjpm.config.*
 
 const WINDOWS_LOCAL_FILE_REGEX = "^[A-Za-z]:.+$"
@@ -34,12 +34,24 @@ public class GitCli {
         return if (ok) { Some(output.trimAscii()) } else { None }
     }
 
-    func getRemoteRef(url: String, ref: String): ?String {
-        setVariable("GIT_TERMINAL_PROMPT", "0")
-        setVariable("GIT_SSH_COMMAND", "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=ask")
+    private static let DEFAULT_SSH_COMMAND = "ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=ask"
 
+    // One GitCli per dependency. A pinned commit skips the lookup and inherits Git's SSH configuration.
+    private var useDefaultSSH = false
+
+    private func gitEnvironment(): EnvironmentBuilder {
+        let env = EnvironmentBuilder()
+        env.replace("GIT_TERMINAL_PROMPT", "0")
+        if (useDefaultSSH) {
+            env.replace("GIT_SSH_COMMAND", DEFAULT_SSH_COMMAND)
+        }
+        return env
+    }
+
+    func getRemoteRef(url: String, ref: String): ?String {
+        useDefaultSSH = getVariable("GIT_SSH_COMMAND").isNone()
         let result = execWithOutput("git", ArrayList<String>(["ls-remote", "--", url, ref]),
-            timeout: Duration.second * 30)
+            timeout: Duration.second * 30, envBuilder: gitEnvironment())
         let (success, outInfo, _) = result
         if (!success) {
             let (_, _, errInfo) = result
@@ -62,9 +74,9 @@ public class GitCli {
     }
 
     public func clone(url: String, targetDir: String, hash: String): Bool {
-        setVariable("GIT_TERMINAL_PROMPT", "0")
-        setVariable("GIT_DIR", Path(targetDir).join(".git").toString())
-        setVariable("GIT_WORK_TREE", targetDir)
+        let env = gitEnvironment()
+        env.replace("GIT_DIR", Path(targetDir).join(".git").toString())
+        env.replace("GIT_WORK_TREE", targetDir)
 
         // same as `git clone` but allows to fetch by commit hash
         let commands = [
@@ -72,7 +84,7 @@ public class GitCli {
             "fetch --depth=1 -- origin ${hash}", "checkout --force ${hash} --"
         ]
         for (command in commands) {
-            if (let Some(error) <- execAndGetError(command)) {
+            if (let Some(error) <- execAndGetError(command, env)) {
                 eprintln("Error invoking git:")
                 eprintln(error)
                 return false
@@ -81,10 +93,10 @@ public class GitCli {
         return true
     }
 
-    // returns Some if unsuccessfull
-    func execAndGetError(command: String): ?String {
+    // Returns Some on failure.
+    func execAndGetError(command: String, env: EnvironmentBuilder): ?String {
         let arguments = extractOptionByString(command)
-        let (success, outInfo, errInfo) = execWithOutput("git", arguments)
+        let (success, outInfo, errInfo) = execWithOutput("git", arguments, envBuilder: env)
         if (success) {
             return Option.None
         } else {
