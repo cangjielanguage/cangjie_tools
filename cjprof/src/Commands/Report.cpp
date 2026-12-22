@@ -16,8 +16,9 @@
 int Report::Execute(int argc, char **argv)
 {
     Reporter::Cfg cfg;
-    if (!ParseArgs(argc, argv, cfg)) {
-        return ERR;
+    const auto result = ParseArgs(argc, argv, cfg);
+    if (result != ParseResult::RUN) {
+        return result == ParseResult::HELP ? OK : ERR;
     }
     std::ifstream ifs(cfg.input, std::ios::binary);
     char *canonicalPath = realpath(cfg.input.c_str(), nullptr);
@@ -96,12 +97,10 @@ int Report::Execute(int argc, char **argv)
     }
     reporter->Configure(cfg);
     reporter->SetSampleData(stackTraceSamples);
-    reporter->Report();
-
-    return OK;
+    return reporter->Report() ? OK : ERR;
 }
 
-bool Report::ParseArgs(int argc, char **argv, Reporter::Cfg &cfg)
+Command::ParseResult Report::ParseArgs(int argc, char **argv, Reporter::Cfg &cfg)
 {
     static option longOpts[] = {
         { "flame-graph", no_argument, nullptr, 'F' },
@@ -130,6 +129,9 @@ bool Report::ParseArgs(int argc, char **argv, Reporter::Cfg &cfg)
                 cfg.output = optarg;
                 break;
 
+            case 'h':
+                PrintHelp();
+                return ParseResult::HELP;
             default:
                 interrupted = true;
                 break;
@@ -138,10 +140,10 @@ bool Report::ParseArgs(int argc, char **argv, Reporter::Cfg &cfg)
 
     if ((optind < argc) || interrupted) {
         PrintHelp();
-        return false;
+        return ParseResult::ERROR;
     }
 
-    return true;
+    return ParseResult::RUN;
 }
 
 void Report::PrintHelp()

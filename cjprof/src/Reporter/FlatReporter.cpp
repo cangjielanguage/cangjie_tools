@@ -6,10 +6,11 @@
 
 #include <map>
 #include <algorithm>
+#include <cstdio>
 #include <tuple>
 #include "Reporter/FlatReporter.h"
 
-void FlatReporter::Report()
+bool FlatReporter::Report()
 {
     size_t total = 0;
     size_t skipped = 0;
@@ -57,4 +58,9 @@ void FlatReporter::Report()
             static_cast<double>(std::get<0>(func.second)) * 100.00 / static_cast<double>(total),
             static_cast<double>(std::get<1>(func.second)) * 100.00 / static_cast<double>(total), func.first.c_str());
     }
+    if (std::fflush(stdout) == EOF || std::ferror(stdout)) {
+        fprintf(stderr, "error: Cannot write flat report to standard output.\n");
+        return false;
+    }
+    return true;
 }

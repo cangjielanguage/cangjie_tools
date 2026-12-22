@@ -19,7 +19,7 @@ public:
 
 private:
     Heap();
-    bool ParseArgs(int argc, char **argv);
+    ParseResult ParseArgs(int argc, char **argv);
     bool DumpHeap();
     std::string GetRealpathOfPid();
 

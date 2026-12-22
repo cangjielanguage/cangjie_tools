@@ -535,7 +535,7 @@ const std::string FlameGraph::m_svgTemplate = R"###(<?xml version="1.0" standalo
 ${frames}</g>
 </svg>)###";
 
-void FlameGraph::Report()
+bool FlameGraph::Report()
 {
     GenSortedStacks();
     MergeStacks();
@@ -560,7 +560,7 @@ void FlameGraph::Report()
     std::ofstream ofs(m_cfg.output);
     if (ofs.fail()) {
         fprintf(stderr, "error: Create flame graph '%s' failed.\n", m_cfg.output.c_str());
-        return;
+        return false;
     }
 
     std::vector<std::pair<std::string, std::string>> replaceMap = {
@@ -590,6 +590,11 @@ void FlameGraph::Report()
     ofs << ReplaceVariable(m_svgTemplate, replaceMap);
 
     ofs.close();
+    if (ofs.fail()) {
+        fprintf(stderr, "error: Cannot finish writing flame graph '%s'.\n", m_cfg.output.c_str());
+        return false;
+    }
+    return true;
 }
 
 void FlameGraph::GenSortedStacks()

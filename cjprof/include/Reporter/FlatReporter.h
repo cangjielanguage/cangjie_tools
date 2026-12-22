@@ -14,7 +14,7 @@ class FlatReporter : public Reporter, public Singleton<FlatReporter> {
     friend Singleton<FlatReporter>;
 
 public:
-    void Report() override;
+    bool Report() override;
 
 private:
     FlatReporter() = default;

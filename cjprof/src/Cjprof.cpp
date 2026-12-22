@@ -812,7 +812,20 @@ bool ParseHeapSnapshotFile(std::string& filePath)
     RawHeapSnapshotData rhsd = {};
     rhsd.rhs = std::move(rhs);
     rhsd.CalculateRawHeapSnapshot();
-    RawHeapSnapshotDatas.insert_or_assign(hashid, std::move(rhsd));
+    const bool inserted = RawHeapSnapshotDatas.insert_or_assign(hashid, std::move(rhsd)).second;
+    if (!inserted) {
+        auto invalidate = [hashid](auto &cache) {
+            for (auto it = cache.begin(); it != cache.end();) {
+                if (it->first.first == hashid || it->first.second == hashid) {
+                    it = cache.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        };
+        invalidate(SnapshotComparison);
+        invalidate(SnapshotDiffs);
+    }
     return true;
 }
 

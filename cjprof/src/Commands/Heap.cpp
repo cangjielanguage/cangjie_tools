@@ -18,8 +18,9 @@ int Heap::Execute(int argc, char **argv)
 {
     HeapAnalyzer::SetProgramStartTime();
 
-    if (!ParseArgs(argc, argv)) {
-        return ERR;
+    const auto result = ParseArgs(argc, argv);
+    if (result != ParseResult::RUN) {
+        return result == ParseResult::HELP ? OK : ERR;
     }
 
     if (m_cfg.dump) {
@@ -85,7 +86,7 @@ static void ParseDepth(const char *arg, int &depth)
     depth = value;
 }
 
-bool Heap::ParseArgs(int argc, char **argv)
+Command::ParseResult Heap::ParseArgs(int argc, char **argv)
 {
 #if defined(__linux__)
     static option longOpts[] = {
@@ -148,7 +149,7 @@ bool Heap::ParseArgs(int argc, char **argv)
             {
                 if (!ParsePid(optarg, m_cfg.pid)) {
                     fprintf(stderr, "error: Invalid pid '%s'.\n", optarg);
-                    return false;
+                    return ParseResult::ERROR;
                 }
                 m_cfg.dump = true;
                 break;
@@ -170,6 +171,9 @@ bool Heap::ParseArgs(int argc, char **argv)
                 m_cfg.verbose = true;
                 break;
 
+            case 'h':
+                PrintHelp();
+                return ParseResult::HELP;
             default:
                 interrupted = true;
                 break;
@@ -178,10 +182,10 @@ bool Heap::ParseArgs(int argc, char **argv)
 
     if (interrupted || (optind < argc)) {
         PrintHelp();
-        return false;
+        return ParseResult::ERROR;
     }
 
-    return true;
+    return ParseResult::RUN;
 }
 
 void Heap::PrintHelp()
