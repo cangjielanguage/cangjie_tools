@@ -13,6 +13,14 @@
 using namespace ark;
 using namespace Cangjie::AST;
 
+namespace {
+// Line/column/index literals used by the scenarios below (named for G.CNS.02).
+constexpr std::size_t COUNT_2 = 2;
+constexpr std::size_t COUNT_5 = 5;
+constexpr std::size_t COUNT_10 = 10;
+constexpr std::size_t SIZE_2 = 2;
+} // namespace
+
 TEST(FindOverrideMethodsUtilsTest, ResolveFuncParamListTest001)
 {
     auto funcDecl = new FuncDecl();
@@ -118,7 +126,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest002)
     auto classDetail = dynamic_cast<ClassLikeTypeDetail *>(detail.get());
     EXPECT_NE(classDetail, nullptr);
     EXPECT_EQ(classDetail->identifier, name);
-    EXPECT_EQ(classDetail->generics.size(), 2);
+    EXPECT_EQ(classDetail->generics.size(), COUNT_2);
 }
 
 // InterfaceTy
@@ -143,7 +151,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest003)
     auto classDetail = dynamic_cast<ClassLikeTypeDetail *>(detail.get());
     EXPECT_NE(classDetail, nullptr);
     EXPECT_EQ(classDetail->identifier, name);
-    EXPECT_EQ(classDetail->generics.size(), 2);
+    EXPECT_EQ(classDetail->generics.size(), COUNT_2);
 }
 
 // EnumTy
@@ -168,7 +176,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest004)
     auto classDetail = dynamic_cast<ClassLikeTypeDetail *>(detail.get());
     EXPECT_NE(classDetail, nullptr);
     EXPECT_EQ(classDetail->identifier, name);
-    EXPECT_EQ(classDetail->generics.size(), 2);
+    EXPECT_EQ(classDetail->generics.size(), COUNT_2);
 }
 
 // StructTy
@@ -193,7 +201,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest005)
     auto classDetail = dynamic_cast<ClassLikeTypeDetail *>(detail.get());
     EXPECT_NE(classDetail, nullptr);
     EXPECT_EQ(classDetail->identifier, name);
-    EXPECT_EQ(classDetail->generics.size(), 2);
+    EXPECT_EQ(classDetail->generics.size(), COUNT_2);
 }
 
 // t.decl->generic == nullptr
@@ -235,7 +243,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest007)
     EXPECT_NE(detail, nullptr);
     auto funcDetail = dynamic_cast<FuncLikeTypeDetail *>(detail.get());
     EXPECT_NE(funcDetail, nullptr);
-    EXPECT_EQ(funcDetail->params.size(), 2);
+    EXPECT_EQ(funcDetail->params.size(), COUNT_2);
     EXPECT_EQ(funcDetail->ret->ToString(), "Int32");
 }
 
@@ -288,7 +296,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest010)
     auto varrayDetail = dynamic_cast<VArrayTypeDetail *>(detail.get());
     EXPECT_NE(varrayDetail, nullptr);
     EXPECT_EQ(varrayDetail->identifier, "VArray");
-    EXPECT_EQ(varrayDetail->size, 10);
+    EXPECT_EQ(varrayDetail->size, COUNT_10);
     EXPECT_NE(varrayDetail->tyArg, nullptr);
     EXPECT_EQ(varrayDetail->tyArg->ToString(), "Int32");
 }
@@ -327,7 +335,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveTypeTest012)
     EXPECT_NE(detail, nullptr);
     auto tupleDetail = dynamic_cast<TupleTypeDetail *>(detail.get());
     EXPECT_NE(tupleDetail, nullptr);
-    EXPECT_EQ(tupleDetail->params.size(), 2);
+    EXPECT_EQ(tupleDetail->params.size(), COUNT_2);
     EXPECT_EQ(tupleDetail->params[0]->ToString(), "Int32");
     EXPECT_EQ(tupleDetail->params[1]->ToString(), "Float32");
 }
@@ -363,7 +371,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolveFuncDetailTest001)
 
     auto detail = ResolveFuncDetail(funcDecl);
     EXPECT_EQ(detail.identifier, "myFunction");
-    EXPECT_EQ(detail.modifiers.size(), 2);
+    EXPECT_EQ(detail.modifiers.size(), COUNT_2);
     EXPECT_EQ(detail.modifiers[0], "public");
     EXPECT_EQ(detail.modifiers[1], "static");
     EXPECT_EQ(detail.params.params.size(), 1);
@@ -382,7 +390,7 @@ TEST(FindOverrideMethodsUtilsTest, ResolvePropDetailTest001)
 
     auto detail = ResolvePropDetail(propDecl);
     EXPECT_EQ(detail.identifier, "myProp");
-    EXPECT_EQ(detail.modifiers.size(), 2);
+    EXPECT_EQ(detail.modifiers.size(), COUNT_2);
     EXPECT_EQ(detail.modifiers[0], "public");
     EXPECT_EQ(detail.modifiers[1], "static");
     EXPECT_EQ(detail.type->ToString(), "Int32");
@@ -696,7 +704,7 @@ TEST(FindOverrideMethodsUtilsTest, FuncLikeTypeDetailTest_DiffTest_Comparable)
     std::unordered_map<std::string, std::string> diffs;
     detail1->Diff(std::move(detail2), diffs);
 
-    EXPECT_EQ(diffs.size(), 2);
+    EXPECT_EQ(diffs.size(), COUNT_2);
     EXPECT_EQ(diffs["int"], "float");
     EXPECT_EQ(diffs["void"], "double");
 }
@@ -713,7 +721,7 @@ TEST(FindOverrideMethodsUtilsTest, VArrayTypeDetailTest_ToStringWithNullTyArg)
 {
     VArrayTypeDetail detail;
     detail.identifier = "array";
-    detail.size = 5;
+    detail.size = COUNT_5;
     EXPECT_EQ(detail.ToString(), "array<, $5>");
 }
 
@@ -724,7 +732,7 @@ TEST(FindOverrideMethodsUtilsTest, VArrayTypeDetailTest_ToStringWithTyArg)
     VArrayTypeDetail detail;
     detail.tyArg = std::move(tyArg);
     detail.identifier = "array";
-    detail.size = 5;
+    detail.size = COUNT_5;
     EXPECT_EQ(detail.ToString(), "array<int, $5>");
 }
 
@@ -771,11 +779,11 @@ TEST(FindOverrideMethodsUtilsTest, VArrayTypeDetailTest_DiffWithDifferentTyArg)
     VArrayTypeDetail detail1;
     detail1.tyArg = std::move(tyArg1);
     detail1.identifier = "array";
-    detail1.size = 5;
+    detail1.size = COUNT_5;
     auto detail2 = std::make_unique<VArrayTypeDetail>();
     detail2->tyArg = std::move(tyArg2);
     detail2->identifier = "array";
-    detail2->size = 5;
+    detail2->size = COUNT_5;
     std::unordered_map<std::string, std::string> diffs;
     detail1.Diff(std::move(detail2), diffs);
     EXPECT_EQ(diffs.size(), 1);
@@ -1228,4 +1236,213 @@ TEST(FindOverrideMethodsUtilsTest, PropDetailTest_ToStringWithMultipleModifiersA
     type->identifier = "int";
     prop.type = std::move(type);
     EXPECT_EQ(prop.ToString(), "public static prop prop1: int");
+}
+namespace ark {
+std::string GetSuperFuncCall(const Ptr<InheritableDecl>& owner, FuncDecl* funcDecl,
+                             const std::vector<Ptr<ClassLikeDecl>>& canSuperCall);
+}
+
+namespace {
+struct JoinItem {
+    std::string ToString() const { return "x"; }
+};
+}
+
+TEST(FindOverrideMethodsUtilsTest, JoinAndPtrJoinEmptyAndMultipleBranches)
+{
+    std::vector<JoinItem> emptyItems;
+    EXPECT_EQ(Join(emptyItems, ","), "");
+    std::vector<JoinItem> items(SIZE_2);
+    EXPECT_EQ(Join(items, ","), "x,x");
+
+    std::vector<std::unique_ptr<TypeDetail>> emptyPtrs;
+    EXPECT_EQ(PtrJoin(emptyPtrs, ","), "");
+    std::vector<std::unique_ptr<TypeDetail>> ptrs;
+    ptrs.emplace_back(std::make_unique<CommonTypeDetail>("a"));
+    ptrs.emplace_back(std::make_unique<CommonTypeDetail>("b"));
+    EXPECT_EQ(PtrJoin(ptrs, ","), "a,b");
+}
+
+template <typename T1, typename T2>
+static void TypeDetailMismatchAndNullBranchesPart1(T1 &detailOf, T2 &tuple)
+{
+    ClassLikeTypeDetail classLike("C");
+    EXPECT_FALSE(classLike.Comparable(detailOf(std::make_unique<CommonTypeDetail>("x"))));
+    {
+        std::unordered_map<std::string, std::string> d;
+        classLike.Diff(detailOf(std::make_unique<CommonTypeDetail>("x")), d);
+        EXPECT_TRUE(d.empty());
+    }
+    FuncLikeTypeDetail funcLike;
+    funcLike.params.emplace_back(nullptr);
+    EXPECT_FALSE(funcLike.Comparable(detailOf(std::make_unique<CommonTypeDetail>("x"))));
+    {
+        auto o = std::make_unique<FuncLikeTypeDetail>();
+        o->params.emplace_back(nullptr);
+        std::unordered_map<std::string, std::string> d;
+        funcLike.Diff(detailOf(std::move(o)), d);
+    }
+    FuncLikeTypeDetail funcLikeNoRet;
+    {
+        auto o = std::make_unique<FuncLikeTypeDetail>();
+        o->params.emplace_back(nullptr);
+        std::unordered_map<std::string, std::string> d;
+        funcLikeNoRet.Diff(detailOf(std::move(o)), d);
+    }
+    FuncLikeTypeDetail funcLikeEmpty;
+    funcLikeEmpty.SetIdentifier("a", "b");
+    VArrayTypeDetail varray;
+    EXPECT_FALSE(varray.Comparable(detailOf(std::make_unique<CommonTypeDetail>("x"))));
+    varray.tyArg = std::make_unique<CommonTypeDetail>("a");
+    {
+        auto o = std::make_unique<VArrayTypeDetail>();
+        o->tyArg = std::make_unique<CommonTypeDetail>("b");
+        std::unordered_map<std::string, std::string> d;
+        varray.Diff(detailOf(std::move(o)), d);
+        EXPECT_EQ(d["a"], "b");
+    }
+    EXPECT_FALSE(tuple.Comparable(detailOf(std::make_unique<TypeDetail>())));
+    tuple.params.emplace_back(nullptr);
+}
+
+template <typename T1, typename T2>
+static void TypeDetailMismatchAndNullBranchesPart2(T1 &detailOf, T2 &tuple)
+{
+    {
+        auto o = std::make_unique<TupleTypeDetail>();
+        o->params.emplace_back(std::make_unique<CommonTypeDetail>("x"));
+        EXPECT_FALSE(tuple.Comparable(detailOf(std::move(o))));
+    }
+    TupleTypeDetail tuple2;
+    tuple2.params.emplace_back(std::make_unique<CommonTypeDetail>("x"));
+    {
+        auto o = std::make_unique<TupleTypeDetail>();
+        o->params.emplace_back(nullptr);
+        EXPECT_FALSE(tuple2.Comparable(detailOf(std::move(o))));
+    }
+    TupleTypeDetail tuple3;
+    tuple3.params.emplace_back(std::make_unique<ClassLikeTypeDetail>("A"));
+    {
+        auto o = std::make_unique<TupleTypeDetail>();
+        o->params.emplace_back(std::make_unique<ClassLikeTypeDetail>("B"));
+        EXPECT_FALSE(tuple3.Comparable(detailOf(std::move(o))));
+    }
+    {
+        auto o = std::make_unique<TupleTypeDetail>();
+        o->params.emplace_back(std::make_unique<ClassLikeTypeDetail>("A"));
+        EXPECT_TRUE(tuple3.Comparable(detailOf(std::move(o))));
+    }
+    TupleTypeDetail tuple4;
+    tuple4.params.emplace_back(std::make_unique<CommonTypeDetail>("same"));
+    tuple4.params.emplace_back(std::make_unique<CommonTypeDetail>("old"));
+    tuple4.SetIdentifier("old", "new");
+    {
+        auto o = std::make_unique<TupleTypeDetail>();
+        o->params.emplace_back(std::make_unique<CommonTypeDetail>("same"));
+        o->params.emplace_back(std::make_unique<CommonTypeDetail>("new2"));
+        std::unordered_map<std::string, std::string> d;
+        tuple4.Diff(detailOf(std::move(o)), d);
+        EXPECT_EQ(d["new"], "new2");
+    }
+}
+
+TEST(FindOverrideMethodsUtilsTest, TypeDetailMismatchAndNullBranches)
+{
+    auto detailOf = [](auto p) {
+        std::unique_ptr<TypeDetail> d = std::move(p);
+        return d;
+    };
+    TupleTypeDetail tuple;
+    TypeDetailMismatchAndNullBranchesPart1(detailOf, tuple);
+    TypeDetailMismatchAndNullBranchesPart2(detailOf, tuple);
+}
+
+TEST(FindOverrideMethodsUtilsTest, TypeDetailNullFieldsAndFormattingBranches)
+{
+    FuncLikeTypeDetail funcLike;
+    EXPECT_EQ(funcLike.ToString(), "() -> ");
+    funcLike.ret = std::make_unique<CommonTypeDetail>("R");
+    EXPECT_EQ(funcLike.ToString(), "() -> R");
+
+    FuncParamDetail param;
+    param.identifier = "p";
+    param.isNamed = true;
+    EXPECT_EQ(param.ToString(), "p!: ");
+    param.type = std::make_unique<CommonTypeDetail>("T");
+    EXPECT_EQ(param.ToString(), "p!: T");
+    param.SetGenericType("T", "U");
+    EXPECT_EQ(param.type->ToString(), "U");
+
+    FuncDetail funcDetail;
+    funcDetail.isOperand = true;
+    EXPECT_EQ(funcDetail.GetFunctionName(), "()");
+    EXPECT_EQ(funcDetail.GetFunctionWithRet(), "()");
+    EXPECT_NE(funcDetail.ToString().find("operator func ()"), std::string::npos);
+    funcDetail.SetGenericType("a", "b");
+
+    PropDetail propDetail;
+    propDetail.SetGenericType("a", "b");
+    EXPECT_EQ(propDetail.ToString(), "prop : ");
+    propDetail.type = std::make_unique<CommonTypeDetail>("a");
+    propDetail.SetGenericType("a", "b");
+    EXPECT_EQ(propDetail.type->ToString(), "b");
+
+    VArrayTypeDetail varray;
+    EXPECT_EQ(varray.ToString(), "<, $0>");
+}
+
+TEST(FindOverrideMethodsUtilsTest, SuperFuncCallAndFilterModifiersBranches)
+{
+    ClassDecl owner;
+    owner.identifier = "Owner";
+    FuncDecl func;
+    func.identifier = "f";
+    func.funcBody = OwnedPtr<FuncBody>(new FuncBody());
+    func.funcBody->paramLists.emplace_back(OwnedPtr<FuncParamList>(new FuncParamList()));
+    auto p1 = OwnedPtr<FuncParam>(new FuncParam());
+    p1->identifier = "class";
+    p1->isNamedParam = true;
+    func.funcBody->paramLists[0]->params.emplace_back(std::move(p1));
+    auto p2 = OwnedPtr<FuncParam>(new FuncParam());
+    p2->identifier = "macroCallPtr";
+    p2->EnableAttr(Attribute::COMPILER_ADD);
+    func.funcBody->paramLists[0]->params.emplace_back(std::move(p2));
+    func.funcBody->paramLists[0]->params.emplace_back(OwnedPtr<FuncParam>(new FuncParam()));
+    func.EnableAttr(Attribute::STATIC);
+    std::vector<Ptr<ClassLikeDecl>> noSuper;
+    auto result = GetSuperFuncCall(Ptr<InheritableDecl>(&owner), &func, noSuper);
+    EXPECT_NE(result.find("Owner.f("), std::string::npos);
+
+    auto sameFile = Ptr<ClassLikeDecl>(&owner);
+    result = GetSuperFuncCall(Ptr<InheritableDecl>(&owner), &func, {sameFile});
+    EXPECT_NE(result.find("super.f("), std::string::npos);
+
+    ClassDecl other;
+    std::vector<std::string> mods1 = {"abstract", "open", "public", "override", "redef", "mut", "static"};
+    FilterModifiers(Ptr<Decl>(&owner), mods1);
+    EXPECT_EQ(mods1.size(), 5u);
+    EXPECT_EQ(mods1[0], "public");
+    EXPECT_EQ(mods1[1], "override");
+
+    StructDecl structDecl;
+    std::vector<std::string> mods2 = {"open", "public", "override", "mut"};
+    FilterModifiers(Ptr<Decl>(&structDecl), mods2);
+    EXPECT_EQ(mods2.size(), 2u);
+    EXPECT_EQ(mods2[0], "public");
+    EXPECT_EQ(mods2[1], "mut");
+
+    EnumDecl enumDecl;
+    std::vector<std::string> mods3 = {"open", "public", "override", "redef", "mut"};
+    FilterModifiers(Ptr<Decl>(&enumDecl), mods3);
+    EXPECT_EQ(mods3.size(), 1u);
+    EXPECT_EQ(mods3[0], "public");
+
+    InterfaceDecl interfaceDecl;
+    std::vector<std::string> mods4 = {"public", "open"};
+    FilterModifiers(Ptr<Decl>(&interfaceDecl), mods4);
+    EXPECT_TRUE(mods4.empty());
+
+    EXPECT_TRUE(GetCanSuperCallDecls(Ptr<Decl>(&owner)).empty());
+    VarDecl varDecl;
+    EXPECT_TRUE(GetCanSuperCallDecls(Ptr<Decl>(&varDecl)).empty());
 }

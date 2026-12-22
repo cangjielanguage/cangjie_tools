@@ -609,3 +609,171 @@ TEST(FindDeclUsageTest, FindDeclUsage_WithRename) {
     auto result = FindDeclUsage(decl, root, true);
     EXPECT_TRUE(result.empty());
 }
+
+namespace {
+struct DeclLessTy : Ty {
+    DeclLessTy() : Ty(TypeKind::TYPE_CLASS) {}
+    std::string String() const override { return "DeclLessTy"; }
+};
+struct FakeFuncTy : Ty {
+    FakeFuncTy() : Ty(TypeKind::TYPE_FUNC) {}
+    std::string String() const override { return "FakeFuncTy"; }
+};
+} // namespace
+
+TEST(FindDeclUsageTest, CheckTypeEqual_FuncTypeIsCAndEqualCases)
+{
+    FuncTy srcTy({}, ModalTy{DataTy{new PrimitiveTy(TypeKind::TYPE_INT32)}}, {false, false, false, false});
+    FuncTy targetTySame({}, ModalTy{DataTy{new PrimitiveTy(TypeKind::TYPE_INT32)}}, {false, false, false, false});
+    FuncTy targetTyC({}, ModalTy{DataTy{new PrimitiveTy(TypeKind::TYPE_INT32)}}, {true, false, false, false});
+    EXPECT_TRUE(CheckTypeEqual(srcTy, targetTySame));
+    EXPECT_FALSE(CheckTypeEqual(srcTy, targetTyC));
+    EXPECT_FALSE(CheckTypeEqual(targetTyC, targetTySame));
+
+    FakeFuncTy fakeFunc;
+    EXPECT_FALSE(CheckTypeEqual(fakeFunc, srcTy));
+    EXPECT_FALSE(CheckTypeEqual(srcTy, fakeFunc));
+    EXPECT_FALSE(CheckTypeEqual(fakeFunc, fakeFunc));
+}
+
+TEST(FindDeclUsageTest, CheckTypeEqual_ClassTyDeclCases)
+{
+    ClassDecl srcClass;
+    ClassDecl targetClass;
+    srcClass.fullPackageName = "pkg";
+    srcClass.identifier = "C";
+    targetClass.fullPackageName = "pkg";
+    targetClass.identifier = "C";
+    ClassTy srcTy("C", srcClass, {});
+    ClassTy targetTy("C", targetClass, {});
+    EXPECT_TRUE(CheckTypeEqual(srcTy, targetTy));
+
+    targetClass.identifier = "D";
+    EXPECT_FALSE(CheckTypeEqual(srcTy, targetTy));
+
+    ClassDecl otherClass;
+    otherClass.fullPackageName = "pkg";
+    otherClass.identifier = "C";
+    DeclLessTy missingDeclTy;
+    EXPECT_FALSE(CheckTypeEqual(srcTy, missingDeclTy));
+    EXPECT_FALSE(CheckTypeEqual(missingDeclTy, srcTy));
+
+    DeclLessTy otherMissing;
+    EXPECT_TRUE(CheckTypeEqual(missingDeclTy, otherMissing));
+}
+
+TEST(FindDeclUsageTest, CheckDeclEqual_ExtendDeclScenarios)
+{
+    auto makeExtend = [](const std::string &pkg, const std::string &name) {
+        auto ext = OwnedPtr<ExtendDecl>(new ExtendDecl());
+        ext->fullPackageName = pkg;
+        ext->identifier = name;
+        auto ref = OwnedPtr<RefType>(new RefType());
+        ref->SetTy(ModalTy{DataTy{new PrimitiveTy(TypeKind::TYPE_INT32)}});
+        ext->extendedType = std::move(ref);
+        return ext;
+    };
+    auto src = makeExtend("pkg", "E");
+    auto target = makeExtend("pkg", "E");
+    EXPECT_TRUE(CheckDeclEqual(*src, *target));
+
+    auto targetRef = makeExtend("pkg", "E");
+    targetRef->extendedType->SetTy(ModalTy{DataTy{new PrimitiveTy(TypeKind::TYPE_INT64)}});
+    EXPECT_FALSE(CheckDeclEqual(*src, *targetRef));
+
+    auto noSrcType = OwnedPtr<ExtendDecl>(new ExtendDecl());
+    noSrcType->fullPackageName = "pkg";
+    noSrcType->identifier = "E";
+    EXPECT_FALSE(CheckDeclEqual(*noSrcType, *target));
+
+    auto noSrcTy = makeExtend("pkg", "E");
+    noSrcTy->extendedType->SetTy(ModalTy{});
+    EXPECT_FALSE(CheckDeclEqual(*noSrcTy, *target));
+
+    auto noTargetType = OwnedPtr<ExtendDecl>(new ExtendDecl());
+    noTargetType->fullPackageName = "pkg";
+    noTargetType->identifier = "E";
+    EXPECT_FALSE(CheckDeclEqual(*src, *noTargetType));
+
+    auto noTargetTy = makeExtend("pkg", "E");
+    noTargetTy->extendedType->SetTy(ModalTy{});
+    EXPECT_FALSE(CheckDeclEqual(*src, *noTargetTy));
+}
+
+TEST(FindDeclUsageTest, CheckDeclEqual_OuterContextScenarios)
+{
+    ClassDecl outer1;
+    ClassDecl outer2;
+    outer1.fullPackageName = "pkg";
+    outer1.identifier = "A";
+    outer2.fullPackageName = "pkg";
+    outer2.identifier = "B";
+
+    VarDecl srcVar;
+    VarDecl targetVar;
+    srcVar.fullPackageName = "pkg";
+    srcVar.identifier = "x";
+    targetVar.fullPackageName = "pkg";
+    targetVar.identifier = "x";
+    srcVar.outerDecl = Ptr<Decl>(&outer1);
+    targetVar.outerDecl = Ptr<Decl>(&outer1);
+    EXPECT_TRUE(CheckDeclEqual(srcVar, targetVar));
+
+    targetVar.outerDecl = Ptr<Decl>(&outer2);
+    EXPECT_FALSE(CheckDeclEqual(srcVar, targetVar));
+
+    targetVar.outerDecl = nullptr;
+    EXPECT_FALSE(CheckDeclEqual(srcVar, targetVar));
+    EXPECT_FALSE(CheckDeclEqual(targetVar, srcVar));
+}
+
+TEST(FindDeclUsageTest, CheckDeclEqual_FuncWithEqualOuterAndBody)
+{
+    ClassDecl outer;
+    outer.fullPackageName = "pkg";
+    outer.identifier = "A";
+    FuncDecl srcFunc;
+    FuncDecl targetFunc;
+    srcFunc.fullPackageName = "pkg";
+    srcFunc.identifier = "f";
+    targetFunc.fullPackageName = "pkg";
+    targetFunc.identifier = "f";
+    srcFunc.outerDecl = Ptr<Decl>(&outer);
+    targetFunc.outerDecl = Ptr<Decl>(&outer);
+    srcFunc.funcBody = OwnedPtr<FuncBody>(new FuncBody());
+    targetFunc.funcBody = OwnedPtr<FuncBody>(new FuncBody());
+    srcFunc.funcBody->paramLists.emplace_back(OwnedPtr<FuncParamList>(new FuncParamList()));
+    targetFunc.funcBody->paramLists.emplace_back(OwnedPtr<FuncParamList>(new FuncParamList()));
+    EXPECT_TRUE(CheckDeclEqual(srcFunc, targetFunc));
+
+    targetFunc.funcBody->paramLists[0] = OwnedPtr<FuncParamList>(new FuncParamList());
+    targetFunc.funcBody->paramLists[0]->params.emplace_back(OwnedPtr<FuncParam>(new FuncParam()));
+    EXPECT_FALSE(CheckDeclEqual(srcFunc, targetFunc));
+}
+
+TEST(FindDeclUsageTest, CheckFunctionAndParamEmptyScenarios)
+{
+    FuncDecl withBody;
+    FuncDecl noBody;
+    withBody.funcBody = OwnedPtr<FuncBody>(new FuncBody());
+    EXPECT_FALSE(CheckFunctionEqual(withBody, noBody));
+    EXPECT_FALSE(CheckFunctionEqual(noBody, withBody));
+
+    FuncDecl otherBody;
+    otherBody.funcBody = OwnedPtr<FuncBody>(new FuncBody());
+    EXPECT_TRUE(CheckFunctionEqual(withBody, otherBody));
+
+    FuncParamList emptyList;
+    EXPECT_TRUE(CheckParamListEqual(emptyList, emptyList));
+}
+
+TEST(FindDeclUsageTest, GetDefinedDecl_PropDeclActual)
+{
+    FuncDecl funcDecl;
+    PropDecl propDecl;
+    funcDecl.propDecl = Ptr<PropDecl>(&propDecl);
+    EXPECT_EQ(GetDefinedDecl(Ptr<const Decl>(&funcDecl)), Ptr<const Decl>(&propDecl));
+
+    FuncDecl noPropFunc;
+    EXPECT_EQ(GetDefinedDecl(Ptr<const Decl>(&noPropFunc)), Ptr<const Decl>(&noPropFunc));
+}

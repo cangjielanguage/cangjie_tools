@@ -8,6 +8,31 @@
 #include "IndexStorage.cpp"
 
 using namespace ark::lsp;
+
+namespace {
+// Line/column/index literals used by the scenarios below (named for G.CNS.02).
+constexpr int COL_3 = 3;
+constexpr int COL_5 = 5;
+constexpr int COL_9 = 9;
+constexpr int FILE_ID_7 = 7;
+constexpr int ID_1001 = 1001;
+constexpr int LINE_2 = 2;
+constexpr int LINE_8 = 8;
+constexpr int LINE_10 = 10;
+constexpr int VALUE_2 = 2;
+constexpr std::uint64_t ID_2 = 2;
+constexpr std::uint64_t ID_7 = 7;
+constexpr std::uint64_t ID_8 = 8;
+constexpr std::uint64_t ID_10 = 10;
+constexpr std::uint64_t ID_20 = 20;
+constexpr std::uint64_t ID_21 = 21;
+constexpr std::uint64_t ID_77 = 77;
+constexpr std::uint64_t ID_88 = 88;
+constexpr std::uint64_t ID_99 = 99;
+constexpr std::uint64_t ID_100 = 100;
+constexpr std::uint64_t ID_123 = 123;
+constexpr std::uint64_t ID_321 = 321;
+} // namespace
 namespace fs = std::filesystem;
 
 
@@ -337,7 +362,7 @@ TEST_F(IndexStorageTest, ReadRef002) {
 
 TEST_F(IndexStorageTest, ReadRef003) {
     flatbuffers::FlatBufferBuilder fbb;
-    IdxFormat::Position posB(7, 8, 9);
+    IdxFormat::Position posB(FILE_ID_7, LINE_8, COL_9);
     auto loc_off = IdxFormat::CreateLocation(fbb, &posB, nullptr, 0);
     auto ref_off = CreateRef(fbb, loc_off, kKind, kContainerID, kIsCjoRef, false);
     fbb.Finish(ref_off);
@@ -358,7 +383,7 @@ TEST_F(IndexStorageTest, ReadRef003) {
 
 TEST_F(IndexStorageTest, ReadRef004) {
     flatbuffers::FlatBufferBuilder fbb;
-    IdxFormat::Position posE(1, 2, 3);
+    IdxFormat::Position posE(1, LINE_2, COL_3);
     auto loc_off = IdxFormat::CreateLocation(fbb, nullptr, &posE, 0);
     auto ref_off = CreateRef(fbb, loc_off, kKind, kContainerID, kIsCjoRef, false);
     fbb.Finish(ref_off);
@@ -444,7 +469,7 @@ TEST_F(IndexStorageTest, ReadSymbol_AllOptionalFields) {
     auto uri = fbb.CreateString("file:///test.cj");
 
     // Construct Position and Location
-    IdxFormat::Position pos(1, 10, 5);
+    IdxFormat::Position pos(1, LINE_10, COL_5);
     auto loc = IdxFormat::CreateLocation(fbb, &pos, &pos, uri);
 
     // Construct CompletionItems
@@ -464,10 +489,10 @@ TEST_F(IndexStorageTest, ReadSymbol_AllOptionalFields) {
 
     // Build Symbol with all components to trigger all ReadSymbol... helper functions
     auto sym_off = IdxFormat::CreateSymbol(fbb,
-        1001, name, scope, loc, loc,
+        ID_1001, name, scope, loc, loc,
         static_cast<uint8_t>(AST::ASTKind::FUNC_DECL),
         sig, ret, true, 1, false, true,
-        mod, loc, compVec, fbComments, sys, 2);
+        mod, loc, compVec, fbComments, sys, VALUE_2);
 
     fbb.Finish(sym_off);
     auto fb_sym = flatbuffers::GetRoot<IdxFormat::Symbol>(fbb.GetBufferPointer());
@@ -499,7 +524,7 @@ TEST_F(IndexStorageTest, ReadRelation_Normal) {
     Relation out;
     ReadRelation(out, fb_rel);
     EXPECT_EQ(out.subject, 1u);
-    EXPECT_EQ(out.predicate, RelationKind(2));
+    EXPECT_EQ(out.predicate, RelationKind(VALUE_2));
     EXPECT_EQ(out.object, 3u);
 }
 
@@ -538,16 +563,16 @@ TEST_F(IndexStorageTest, Store_And_Load_Integration) {
     IndexFileOut data;
     std::vector<Symbol> syms;
     Symbol s;
-    s.id = 77;
+    s.id = ID_77;
     s.name = "TestSym";
     syms.push_back(s);
     data.symbols = &syms;
 
     std::map<SymbolID, std::vector<Ref>> refs;
     Ref r;
-    r.container = 77;
+    r.container = ID_77;
     r.kind = RefKind::REFERENCE;
-    refs[77].push_back(r);
+    refs[ID_77].push_back(r);
     data.refs = &refs;
 
     // Fill other empty required pointers to avoid null deref in StoreIndexShard if any
@@ -569,7 +594,7 @@ TEST_F(IndexStorageTest, Store_And_Load_Integration) {
     ASSERT_TRUE(loaded.has_value());
     EXPECT_EQ((*loaded)->symbols.size(), 1u);
     EXPECT_EQ((*loaded)->symbols[0].name, "TestSym");
-    EXPECT_EQ((*loaded)->refs[77].size(), 1u);
+    EXPECT_EQ((*loaded)->refs[ID_77].size(), 1u);
 }
 
 TEST_F(IndexStorageTest, LoadIndexShard_CorruptFile_ReturnsNull) {
@@ -784,7 +809,7 @@ TEST_F(IndexStorageTest, StoreSymbol_EmptyFields) {
 TEST_F(IndexStorageTest, StoreAndReadSymbol_CjdSignature) {
     flatbuffers::FlatBufferBuilder builder;
     Symbol source;
-    source.id = 7;
+    source.id = ID_7;
     source.name = "readLine";
     source.signature = "readLine()";
     source.cjdSignature = "public func readLine(separator!: String = \"\\n\"): String";
@@ -804,7 +829,7 @@ TEST_F(IndexStorageTest, StoreAndReadSymbol_CjdSignature) {
 TEST_F(IndexStorageTest, StoreAndReadSymbol_EmptyCjdSignature) {
     flatbuffers::FlatBufferBuilder builder;
     Symbol source;
-    source.id = 8;
+    source.id = ID_8;
     source.name = "compare";
     source.signature = "compare(Ordering)";
     source.cjdSignature = "";
@@ -834,4 +859,287 @@ TEST_F(IndexStorageTest, AstFileHandler_StoreShard_InvalidType) {
     out.data = nullptr; // Explicitly null data
     handler.StoreShard("any.ast", &out);
     // Should return early without file operation
+}
+
+// --- 11. Additional coverage for direct readers and shard loops ---
+
+TEST_F(IndexStorageTest, DirectReaders_NullAndPartialLocations)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    auto sym_off = IdxFormat::CreateSymbol(fbb, 501, 0, 0, 0, 0, 0, 0, 0,
+                                           false, 0, false, false, 0, 0, 0, 0, 0);
+    fbb.Finish(sym_off);
+    auto fb_sym = flatbuffers::GetRoot<IdxFormat::Symbol>(fbb.GetBufferPointer());
+    Symbol out;
+    ReadSymbolLocation(out, fb_sym);
+    ReadSymbolDeclaration(out, fb_sym);
+    ReadSymbolMacro(out, fb_sym);
+
+    flatbuffers::FlatBufferBuilder fbb2;
+    auto emptyLoc = IdxFormat::CreateLocation(fbb2, 0, 0, 0);
+    auto sym_off2 = IdxFormat::CreateSymbol(fbb2, 502, 0, 0, emptyLoc, emptyLoc, 0, 0, 0,
+                                            false, 0, false, false, 0, emptyLoc, 0, 0, 0);
+    fbb2.Finish(sym_off2);
+    auto fb_sym2 = flatbuffers::GetRoot<IdxFormat::Symbol>(fbb2.GetBufferPointer());
+    Symbol out2;
+    ReadSymbolLocation(out2, fb_sym2);
+    ReadSymbolDeclaration(out2, fb_sym2);
+    ReadSymbolMacro(out2, fb_sym2);
+    EXPECT_EQ(out2.location.begin.fileID, 0u);
+    EXPECT_EQ(out2.declaration.begin.fileID, 0u);
+    EXPECT_EQ(out2.curMacroCall.begin.fileID, 0u);
+}
+
+TEST_F(IndexStorageTest, ReadRefCrossLocation_NullLocationDirect)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    auto ref_off = IdxFormat::CreateRef(fbb, 0, 1, 2, false, false);
+    fbb.Finish(ref_off);
+    auto fb_ref = flatbuffers::GetRoot<IdxFormat::Ref>(fbb.GetBufferPointer());
+    Ref refOut;
+    ReadRefLocation(refOut, fb_ref);
+    ReadRef(refOut, fb_ref);
+    EXPECT_EQ(refOut.container, 2u);
+
+    flatbuffers::FlatBufferBuilder fbb2;
+    auto crs_off = IdxFormat::CreateCrossSymbol(fbb2, 9, 0, 1, 0, 3, 0);
+    fbb2.Finish(crs_off);
+    auto fb_crs = flatbuffers::GetRoot<IdxFormat::CrossSymbol>(fbb2.GetBufferPointer());
+    CrossSymbol crsOut;
+    ReadCrossSymbolLocation(crsOut, fb_crs);
+    ReadCrossSymbol(crsOut, fb_crs);
+    EXPECT_EQ(crsOut.id, 9u);
+}
+
+TEST_F(IndexStorageTest, ReadSymsCompletions_InvalidAndValidItems)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    auto goodLabel = fbb.CreateString("label");
+    auto goodInsert = fbb.CreateString("insert");
+    auto goodItem = IdxFormat::CreateCompletionItem(fbb, goodLabel, goodInsert);
+    auto noLabel = IdxFormat::CreateCompletionItem(fbb, 0, goodInsert);
+    auto noInsert = IdxFormat::CreateCompletionItem(fbb, goodLabel, 0);
+    auto noneItem = IdxFormat::CreateCompletionItem(fbb, 0, 0);
+    auto vec = fbb.CreateVector({noneItem, noLabel, noInsert, goodItem});
+    auto sym_off = IdxFormat::CreateSymbol(fbb, 77, 0, 0, 0, 0, 0, 0, 0,
+                                           false, 0, false, false, 0, 0, vec, 0, 0, 0);
+    fbb.Finish(sym_off);
+    auto fb_sym = flatbuffers::GetRoot<IdxFormat::Symbol>(fbb.GetBufferPointer());
+    Symbol res;
+    ReadSymbol(res, fb_sym);
+    ASSERT_EQ(res.completionItems.size(), 1u);
+    EXPECT_EQ(res.completionItems[0].label, "label");
+    EXPECT_EQ(res.completionItems[0].insertText, "insert");
+}
+
+TEST_F(IndexStorageTest, ReadReExportSymbol_NullAndItems)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    auto off = IdxFormat::CreateReExportSymbol(fbb, 11, 0, 0, 0, 0, 0, false);
+    fbb.Finish(off);
+    auto fb_res = flatbuffers::GetRoot<IdxFormat::ReExportSymbol>(fbb.GetBufferPointer());
+    ReExportSymbol out;
+    ReadReExportSymbol(out, fb_res);
+    EXPECT_EQ(out.id, 11u);
+    EXPECT_TRUE(out.name.empty());
+    EXPECT_TRUE(out.signature.empty());
+    EXPECT_TRUE(out.completionItems.empty());
+
+    flatbuffers::FlatBufferBuilder fbb2;
+    auto name = fbb2.CreateString("reName");
+    auto sig = fbb2.CreateString("reSig");
+    auto lbl = fbb2.CreateString("lbl");
+    auto ins = fbb2.CreateString("ins");
+    auto goodItem = IdxFormat::CreateCompletionItem(fbb2, lbl, ins);
+    auto noLabel = IdxFormat::CreateCompletionItem(fbb2, 0, ins);
+    auto noInsert = IdxFormat::CreateCompletionItem(fbb2, lbl, 0);
+    auto vec = fbb2.CreateVector({noLabel, noInsert, goodItem});
+    auto off2 = IdxFormat::CreateReExportSymbol(fbb2, 12, name, 1, 2, sig, vec, true);
+    fbb2.Finish(off2);
+    auto fb_res2 = flatbuffers::GetRoot<IdxFormat::ReExportSymbol>(fbb2.GetBufferPointer());
+    ReExportSymbol out2;
+    ReadReExportSymbol(out2, fb_res2);
+    EXPECT_EQ(out2.name, "reName");
+    EXPECT_EQ(out2.signature, "reSig");
+    ASSERT_EQ(out2.completionItems.size(), 1u);
+    EXPECT_TRUE(out2.isCjoSym);
+}
+
+TEST_F(IndexStorageTest, ReadSymsComments_AllGroupsWithComments)
+{
+    flatbuffers::FlatBufferBuilder fbb;
+    auto val = fbb.CreateString("doc");
+    auto token = IdxFormat::CreateToken(fbb, val);
+    auto fbComment = IdxFormat::CreateComment(fbb, IdxFormat::CommentStyle_Doc,
+        IdxFormat::CommentKind_Ordinary, token);
+    auto cmsVec = fbb.CreateVector({fbComment});
+    auto group = IdxFormat::CreateCommentGroup(fbb, cmsVec);
+    auto groupsVec = fbb.CreateVector({group});
+    auto groups = CreateCommentGroups(fbb, groupsVec, groupsVec, groupsVec);
+    auto sym_off = IdxFormat::CreateSymbol(fbb, 15, 0, 0, 0, 0, 0, 0, 0,
+                                           false, 0, false, false, 0, 0, 0, groups, 0, 0);
+    fbb.Finish(sym_off);
+    auto fb_sym = flatbuffers::GetRoot<IdxFormat::Symbol>(fbb.GetBufferPointer());
+    Symbol res;
+    ReadSymbol(res, fb_sym);
+    ASSERT_EQ(res.comments.leadingComments.size(), 1u);
+    ASSERT_EQ(res.comments.leadingComments[0].cms.size(), 1u);
+    EXPECT_EQ(res.comments.leadingComments[0].cms[0].info.Value(), "doc");
+}
+
+TEST_F(IndexStorageTest, StoreSymbol_WithCommentsAndItems)
+{
+    flatbuffers::FlatBufferBuilder builder;
+    Symbol sym;
+    sym.id = ID_21;
+    sym.name = "n";
+    sym.completionItems.push_back({"ll", "ii"});
+    Token commentToken(TokenKind::COMMENT);
+    commentToken.SetValue("commentText");
+    AST::Comment comment{AST::CommentStyle::OTHER, AST::CommentKind::LINE, commentToken};
+    AST::CommentGroup group;
+    group.cms.push_back(comment);
+    sym.comments.leadingComments.push_back(group);
+    sym.comments.innerComments.push_back(group);
+    sym.comments.trailingComments.push_back(group);
+
+    auto offset = StoreSymbol(builder, sym);
+    builder.Finish(offset);
+    auto fb_sym = flatbuffers::GetRoot<IdxFormat::Symbol>(builder.GetBufferPointer());
+    Symbol restored;
+    ReadSymbol(restored, fb_sym);
+    ASSERT_EQ(restored.comments.leadingComments.size(), 1u);
+    ASSERT_EQ(restored.comments.leadingComments[0].cms.size(), 1u);
+    EXPECT_EQ(restored.comments.leadingComments[0].cms[0].info.Value(), "commentText");
+}
+
+template <typename T1, typename T2, typename T3, typename T4, typename T5, typename T6, typename T7, typename T8>
+static void StoreAndLoadShardAllNonEmptySlabsPart1(T1 &cm, T2 &data, T3 &syms, T4 &refs, T5 &rels, T6 &exts,
+                                                   T7 &cross, T8 &rs)
+{
+    cm.InitDir();
+    Symbol s;
+    s.id = ID_88;
+    s.name = "sym";
+    syms.push_back(s);
+    data.symbols = &syms;
+    Ref r;
+    r.container = ID_88;
+    r.kind = RefKind::REFERENCE;
+    refs[ID_88].push_back(r);
+    data.refs = &refs;
+    Relation rel;
+    rel.subject = 1;
+    rel.predicate = RelationKind::RIDDEND_BY;
+    rel.object = ID_2;
+    rels.push_back(rel);
+    data.relations = &rels;
+    ExtendItem ext;
+    ext.id = ID_99;
+    ext.interfaceName = "IFace";
+    exts[ID_88].push_back(ext);
+    ExtendItem ext2;
+    ext2.id = ID_100;
+    exts[ID_88].push_back(ext2);
+    data.extends = &exts;
+    CrossSymbol cs;
+    cs.id = ID_123;
+    cs.name = "cross";
+    cross.push_back(cs);
+    data.crossSymbols = &cross;
+    rs.id = ID_321;
+}
+
+template <typename T1, typename T2, typename T3, typename T4, typename T5, typename T6, typename T7>
+static void StoreAndLoadShardAllNonEmptySlabsPart2(T1 &cm, T2 &pkg, T3 &hash, T4 &data, T5 &refs, T6 &res, T7 &rs)
+{
+    rs.name = "re";
+    rs.completionItems.push_back({"l", "i"});
+    res.push_back(rs);
+    data.reExportSymbols = &res;
+    cm.StoreIndexShard(pkg, hash, data);
+    auto loaded = cm.LoadIndexShard(pkg, hash);
+    ASSERT_TRUE(loaded.has_value());
+    EXPECT_EQ((*loaded)->symbols.size(), 1u);
+    EXPECT_EQ((*loaded)->refs[ID_88].size(), 1u);
+    EXPECT_EQ((*loaded)->relations.size(), 1u);
+    EXPECT_EQ((*loaded)->extends[ID_88].size(), 2u);
+    EXPECT_EQ((*loaded)->crossSymbols.size(), 1u);
+    EXPECT_EQ((*loaded)->reExportSymbols.size(), 1u);
+    EXPECT_EQ((*loaded)->reExportSymbols[0].completionItems.size(), 1u);
+}
+
+TEST_F(IndexStorageTest, StoreAndLoadShardAllNonEmptySlabs)
+{
+    CacheManager cm(testRoot);
+    std::string pkg = "all.slabs";
+    std::string hash = "h9";
+    IndexFileOut data;
+    std::vector<Symbol> syms;
+    std::map<SymbolID, std::vector<Ref>> refs;
+    std::vector<Relation> rels;
+    std::map<SymbolID, std::vector<ExtendItem>> exts;
+    std::vector<CrossSymbol> cross;
+    std::vector<ReExportSymbol> res;
+    ReExportSymbol rs;
+    StoreAndLoadShardAllNonEmptySlabsPart1(cm, data, syms, refs, rels, exts, cross, rs);
+    StoreAndLoadShardAllNonEmptySlabsPart2(cm, pkg, hash, data, refs, res, rs);
+}
+
+TEST_F(IndexStorageTest, ReadExtendedShardHelpers_Direct)
+{
+    CacheManager cm(testRoot);
+    cm.InitDir();
+
+    flatbuffers::FlatBufferBuilder fbb;
+    auto str = fbb.CreateString("IF");
+    auto extWithIf = IdxFormat::CreateExtend(fbb, 1, true, 1, str);
+    auto extNoIf = IdxFormat::CreateExtend(fbb, 2, false, 0, 0);
+    auto extVec = fbb.CreateVector({extWithIf, extNoIf});
+    auto s2e1 = IdxFormat::CreateSym2Extend(fbb, 10, extVec);
+    auto s2e2 = IdxFormat::CreateSym2Extend(fbb, 11, 0);
+    auto extSlab = fbb.CreateVector({s2e1, s2e2});
+    auto refOff = IdxFormat::CreateRef(fbb, 0, 1, 2, false, false);
+    auto refVec = fbb.CreateVector({refOff});
+    auto s2r1 = IdxFormat::CreateSym2Ref(fbb, 20, refVec);
+    auto s2r2 = IdxFormat::CreateSym2Ref(fbb, 21, 0);
+    auto refSlab = fbb.CreateVector({s2r1, s2r2});
+    auto crsOff = IdxFormat::CreateCrossSymbol(fbb, 30, 0, 1, 0, 40, 0);
+    auto crsSlab = fbb.CreateVector({crsOff});
+    auto reOff = IdxFormat::CreateReExportSymbol(fbb, 50, 0, 0, 0, 0, 0, false);
+    auto reSlab = fbb.CreateVector({reOff});
+    auto pkg = IdxFormat::CreateHashedPackage(fbb, 0, refSlab, 0, extSlab, crsSlab, reSlab);
+    IdxFormat::FinishHashedPackageBuffer(fbb, pkg);
+    auto fb_pkg = flatbuffers::GetRoot<IdxFormat::HashedPackage>(fbb.GetBufferPointer());
+
+    auto ifi = std::make_unique<IndexFileIn>();
+    cm.readRefs(*fb_pkg, ifi);
+    EXPECT_EQ(ifi->refs.size(), 2u);
+    EXPECT_EQ(ifi->refs[ID_20].size(), 1u);
+    EXPECT_TRUE(ifi->refs[ID_21].empty());
+
+    cm.readExtends(*fb_pkg, ifi);
+    EXPECT_EQ(ifi->extends.size(), 1u);
+    ASSERT_EQ(ifi->extends[ID_10].size(), 2u);
+    EXPECT_EQ(ifi->extends[ID_10][0].interfaceName, "IF");
+    EXPECT_TRUE(ifi->extends[ID_10][1].interfaceName.empty());
+
+    cm.readCrossSymbols(*fb_pkg, ifi);
+    EXPECT_EQ(ifi->crossSymbols.size(), 1u);
+    cm.readReExportSymbols(*fb_pkg, ifi);
+    EXPECT_EQ(ifi->reExportSymbols.size(), 1u);
+}
+
+TEST_F(IndexStorageTest, InitDir_ScansExistingAstFilesAndStaleRemoval)
+{
+    fs::create_directories(testRoot + "/.cache/astdata");
+    {
+        std::ofstream ofs(testRoot + "/.cache/astdata/demo.pkg.oldhash.ast");
+        ofs << "data";
+    }
+    CacheManager cm(testRoot);
+    cm.InitDir();
+    EXPECT_FALSE(cm.IsStale("demo.pkg", "oldhash"));
+    EXPECT_TRUE(cm.IsStale("demo.pkg", "newhash"));
+    EXPECT_FALSE(fs::exists(testRoot + "/.cache/astdata/demo.pkg.oldhash.ast"));
 }

@@ -6,6 +6,7 @@
 
 #include "ArkLanguageServer.h"
 #include "CompilerCangjieProject.h"
+#include "common/ProjectTestCallbacks.h"
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -56,56 +57,6 @@ std::unique_ptr<lsp::IndexDatabase> CreateTestIndexDatabase() {
     return std::unique_ptr<lsp::IndexDatabase>();
 }
 
-namespace {
-// InitInstance retains its first callback for the process lifetime. Keep a
-// thread-free callback alive while each fixture's real language server remains
-// short-lived, so repetitions do not retain scheduler threads or dangling pointers.
-class ProjectTestCallbacks : public Callbacks {
-public:
-    std::string publishedFile;
-    int64_t publishedVersion = -1;
-    std::vector<DiagnosticToken> publishedDiagnostics;
-
-    void Reset()
-    {
-        publishedFile.clear();
-        publishedVersion = -1;
-        publishedDiagnostics.clear();
-    }
-
-    std::vector<DiagnosticToken> GetDiagsOfCurFile(std::string) override { return {}; }
-    void UpdateDiagnostic(std::string, DiagnosticToken) override {}
-    void RemoveDiagOfCurPkg(const std::string&) override {}
-    void RemoveDiagOfCurFile(const std::string&) override {}
-    void RemoveUnusedDiagsOfCurFile(const std::string&) override {}
-    void RemoveDiagnostic(std::string, DiagnosticToken) override {}
-    void ReadyForDiagnostics(std::string file, int64_t version, std::vector<DiagnosticToken> diagnostics) override
-    {
-        publishedFile = std::move(file);
-        publishedVersion = version;
-        publishedDiagnostics = std::move(diagnostics);
-    }
-    std::string GetContentsByFile(const std::string&) override { return {}; }
-    int64_t GetVersionByFile(const std::string&) override { return -1; }
-    void RemoveDocByFile(const std::string&) override {}
-    bool NeedReParser(const std::string&) override { return false; }
-    void UpdateDocNeedReparse(const std::string&, int64_t, bool) override {}
-    void AddDocWhenInitCompile(const std::string&) override {}
-    void ReportCjoVersionErr(std::string) override {}
-    void PublishCompletionTip(const CompletionTip&) override {}
-    std::string CreateProgressToken() override { return "project-test"; }
-    void SendWorkDoneProgressCreate(const WorkDoneProgressCreateParams&) override {}
-    void SendWorkDoneProgressBegin(const std::string&, const WorkDoneProgressBegin&) override {}
-    void SendWorkDoneProgressReport(const std::string&, const WorkDoneProgressReport&) override {}
-    void SendWorkDoneProgressEnd(const std::string&, const WorkDoneProgressEnd&) override {}
-};
-
-ProjectTestCallbacks& GetProjectTestCallbacks()
-{
-    static ProjectTestCallbacks callbacks;
-    return callbacks;
-}
-} // namespace
 
 class CompilerCangjieProjectTest : public ::testing::Test {
 protected:
@@ -394,8 +345,11 @@ TEST_F(CompilerCangjieProjectTest, UsrCjoBytesSharedByPath)
     LSPCompilerInstance::cjoPathSet.clear();
     LSPCompilerInstance::cjoLibraryMap.clear();
 
-    std::string tmp = "/tmp/ut_cjo_shared.cjo";
-    { std::ofstream f(tmp, std::ios::binary); f << std::string("dummy-cjo-bytes"); }
+    const auto tmp = (std::filesystem::temp_directory_path() / "ut_cjo_shared.cjo").string();
+    {
+        std::ofstream file(tmp, std::ios::binary);
+        ASSERT_TRUE(file << "dummy-cjo-bytes");
+    }
     std::string modA = "modA";
     std::string modB = "modB";
     std::unordered_map<std::string, std::string> req = {{"pkgX", tmp}};

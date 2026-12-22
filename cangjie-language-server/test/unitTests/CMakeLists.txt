@@ -7,19 +7,28 @@
 set(UNIT_TESTS_SRC
         common/ExpectedResultTest.cpp
         json-rpc/ProtocolTest.cpp
+        json-rpc/ProtocolCoverageTest.cpp
         languageserver/capabilities/fileRefactor/FileMoveTest.cpp
         languageserver/capabilities/fileRefactor/FileRefactorTest.cpp
         languageserver/capabilities/hover/HoverMarkdownTest.cpp
+        languageserver/capabilities/hover/HoverCoverageTest.cpp
+        languageserver/capabilities/breakpoints/BreakpointsImplCoverageTest.cpp
+        languageserver/capabilities/completion/CompletionEnvCoverageTest.cpp
         languageserver/capabilities/overrideMethods/FindOverrideMethodsUtilsTest.cpp
+        languageserver/capabilities/overrideMethods/FindOverrideMethodsImplCoverageTest.cpp
         languageserver/capabilities/refactor/ExtractFunctionTest.cpp
         languageserver/capabilities/refactor/ExtractInterfaceTest.cpp
+        languageserver/capabilities/refactor/ExtractInterfaceHelperCoverageTest.cpp
         languageserver/capabilities/refactor/ExtractVariableTest.cpp
         languageserver/capabilities/refactor/IntroduceConstantTest.cpp
         languageserver/capabilities/refactor/IntroduceFieldTest.cpp
         languageserver/capabilities/refactor/IntroduceParameterTest.cpp
         languageserver/capabilities/refactor/RefactorTweakMetadataTest.cpp
+        languageserver/capabilities/documentSymbol/DocumentSymbolCoverageTest.cpp
         languageserver/capabilities/semanticHighlight/SemanticHighlightImplTest.cpp
+        languageserver/capabilities/semanticHighlight/SemanticHighlightCoverageTest.cpp
         languageserver/capabilities/diagnostic/InternalImportDiagTest.cpp
+        languageserver/capabilities/diagnostic/UnusedSymbolDiagCoverageTest.cpp
         languageserver/common/BasicHelperTest.cpp
         languageserver/common/FindDeclUsageTest.cpp
         languageserver/common/ItemResolverUtilTest.cpp
@@ -29,12 +38,17 @@ set(UNIT_TESTS_SRC
         languageserver/common/UnicodeReferenceRangeTest.cpp
         languageserver/common/UtilsTest.cpp
         languageserver/common/UtilsTest2.cpp
-        languageserver/index/IndexStorageTest.cpp
-        languageserver/index/MemIndexTest.cpp
-        languageserver/logger/LoggerTest.cpp
-        languageserver/logger/CrashReporterTest.cpp
+        languageserver/common/UtilsCoverageTest.cpp
+        languageserver/common/InheritDeclUtilCoverageTest.cpp
+        languageserver/InProcessLspTest.cpp
         languageserver/CompilerCangjieProjectTest.cpp
         languageserver/ArkASTTest.cpp
+        languageserver/index/IndexStorageTest.cpp
+        languageserver/index/SymbolCollectorCoverageTest.cpp
+        languageserver/index/MemIndexTest.cpp
+        languageserver/index/CjdIndexerTest.cpp
+        languageserver/logger/LoggerTest.cpp
+        languageserver/logger/CrashReporterTest.cpp
         languageserver/sql/wrapper/BackupTest.cpp
         languageserver/sql/wrapper/BindTest.cpp
         languageserver/sql/wrapper/ColumnTest.cpp
@@ -65,3 +79,11 @@ include_directories(
 )
 
 add_library(UnitTests OBJECT ${UNIT_TESTS_SRC})
+
+# The white-box coverage tests read private/protected members of the classes under test; the
+# compiler switch replaces the `#define private public` trick (flagged by the naming check).
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fno-access-control HAS_FNO_ACCESS_CONTROL)
+if(HAS_FNO_ACCESS_CONTROL)
+    target_compile_options(UnitTests PRIVATE -fno-access-control)
+endif()
