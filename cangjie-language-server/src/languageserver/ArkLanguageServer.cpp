@@ -169,16 +169,14 @@ public:
                 replyHandler(std::move(result.jsonValue));
             } else {
                 CleanAndLog(log, "<-- reply:" + std::to_string(id.get<int>()) + ", error:" +
-                    std::to_string(static_cast<int>(result.errorInfo.code)) +
-                            "," + result.errorInfo.message);
+                    std::to_string(static_cast<int>(result.errorInfo.code)));
                 logger.LogMessage(MessageType::MSG_WARNING, log.str());
             }
             // LCOV_EXCL_STOP
             return LSPRet::SUCCESS;
 #ifndef NO_EXCEPTIONS
-        } catch (const std::exception &e) {
-            CleanAndLog(log, "Invalid reply: " + std::string(e.what()));
-            logger.LogMessage(MessageType::MSG_WARNING, log.str());
+        } catch (const std::exception &) {
+            logger.LogMessage(MessageType::MSG_WARNING, "Invalid reply.");
             return LSPRet::ABNORMAL_EXIT;
         }
 #endif

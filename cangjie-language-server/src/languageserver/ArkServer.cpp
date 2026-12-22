@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "Options.h"
 #include "capabilities/definition/CrossLanguangeDefinition.h"
 #include "capabilities/documentSymbol/DocumentSymbolImpl.h"
 #include "capabilities/hover/HoverImpl.h"
@@ -21,10 +22,20 @@
 #include "capabilities/typeHierarchy/TypeHierarchyImpl.h"
 #include "capabilities/workspaceSymbol/FindSymbols.h"
 #include "common/Constants.h"
+#include "logger/Logger.h"
 
 #undef INTERFACE
 
 namespace {
+void LogHierarchySymbolForTest(ark::lsp::SymbolID symbolId)
+{
+    // The hierarchy test driver reads the prepared ID from log.txt for its follow-up request.
+    if (ark::Options::GetInstance().IsOptionSet("test") && symbolId != ark::lsp::INVALID_SYMBOL_ID) {
+        ark::Logger::Instance().LogMessage(ark::MessageType::MSG_INFO,
+            "{\"symbolId\":\"" + std::to_string(symbolId) + "\"}");
+    }
+}
+
 bool StartsWith(const std::string &text, const std::string &prefix)
 {
     return text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0;
@@ -275,6 +286,7 @@ void ArkServer::FindTypeHierarchys(const std::string &file, const TextDocumentPo
         nlohmann::json jsonValue;
         nlohmann::json temp;
         if (result.kind != SymbolKind::FILE && ToJSON(result, temp)) {
+            LogHierarchySymbolForTest(result.symbolId);
             (void) jsonValue.push_back(temp);
         }
         ValueOrError value(ValueOrErrorCheck::VALUE, jsonValue);
@@ -353,6 +365,7 @@ void ArkServer::FindCallHierarchys(const std::string &file, const TextDocumentPo
         nlohmann::json jsonValue;
         nlohmann::json temp;
         if (result.kind != SymbolKind::FILE && ToJSON(result, temp)) {
+            LogHierarchySymbolForTest(result.symbolId);
             (void) jsonValue.push_back(temp);
         }
         ValueOrError value(ValueOrErrorCheck::VALUE, jsonValue);

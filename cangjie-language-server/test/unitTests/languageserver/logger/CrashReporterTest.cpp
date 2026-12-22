@@ -6,6 +6,11 @@
 
 #include "CrashReporter.cpp"
 #include <gtest/gtest.h>
+#ifdef __linux__
+#include <cstdlib>
+#include <iterator>
+#include <thread>
+#endif
 
 using namespace ark;
 
@@ -134,8 +139,55 @@ TEST(CrashReporterTest, InitStackTest001)
 #ifdef __linux__
 TEST(CrashReporterTest, RegisterHandlersTest001)
 {
-    CrashReporter::RegisterHandlers();
-    EXPECT_EQ(1, 1);
+    // Install handlers only in the child. A broken pipe must not invoke the logger.
+    EXPECT_EXIT({
+        CrashReporter::RegisterHandlers();
+        struct sigaction action {};
+        if (sigaction(SIGPIPE, nullptr, &action) != 0 || action.sa_handler != SIG_IGN) {
+            _exit(EXIT_FAILURE);
+        }
+        (void)raise(SIGPIPE);
+        _exit(EXIT_SUCCESS);
+    }, ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+}
+
+TEST(CrashReporterTest, FatalSignalWritesStackAndRedactedHistory)
+{
+    char directory[] = "/tmp/lsp-crash-XXXXXX";
+    ASSERT_NE(mkdtemp(directory), nullptr);
+    const std::string logs = std::string(directory) + "/.log";
+    EXPECT_EXIT({
+        Logger::SetPath(directory);
+        CrashReporter::RegisterHandlers();
+        if (access(logs.c_str(), F_OK) == 0) {
+            _exit(EXIT_SUCCESS);
+        }
+        CrashReporter::RecordMessageSize(sizeof("sample"));
+        CrashReporter::RecordCompilerEvent("PRIVATE_SOURCE_MARKER", true);
+        std::thread other([] { CrashReporter::RecordCompilerEvent("PerformSema", true); });
+        other.join();
+        std::thread worker([] {
+            CrashReporter::RecordCompilerEvent("PerformParse", true);
+            (void)raise(SIGABRT);
+        });
+        worker.join();
+        _exit(EXIT_SUCCESS);
+    }, ::testing::ExitedWithCode(EXIT_FAILURE), "");
+    auto readReport = [&logs](const std::string &name) {
+        const auto path = logs + "/" + name;
+        std::ifstream file(path);
+        EXPECT_TRUE(file.is_open());
+        std::string data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        EXPECT_EQ(unlink(path.c_str()), 0);
+        return data;
+    };
+    const auto dump = readReport("crash.dump");
+    EXPECT_NE(dump.find("SIGABRT"), std::string::npos);
+    EXPECT_NE(dump.find("stack[0]:"), std::string::npos);
+    EXPECT_EQ(readReport("messageInfo.txt"), "Received RPC bytes: " + std::to_string(sizeof("sample")) + "\n");
+    EXPECT_EQ(readReport("kernelLog.txt"), "function: PerformParse state: start\n");
+    EXPECT_EQ(rmdir(logs.c_str()), 0);
+    EXPECT_EQ(rmdir(directory), 0);
 }
 
 #elif defined(_WIN32)

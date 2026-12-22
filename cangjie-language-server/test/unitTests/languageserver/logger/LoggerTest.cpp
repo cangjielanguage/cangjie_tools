@@ -68,64 +68,6 @@ TEST(LoggerTest, SetPath_Valid) {
     EXPECT_TRUE(true);
 }
 
-// Test CollectMessageInfo function
-TEST(LoggerTest, CollectMessageInfo_EmptyQueue) {
-    // Clear the queue
-    while (!Logger::messageQueue.empty()) {
-        Logger::messageQueue.pop();
-    }
-
-    std::string message = "Test message";
-    Logger::Instance().CollectMessageInfo(message);
-    EXPECT_FALSE(Logger::messageQueue.empty());
-    EXPECT_EQ(Logger::messageQueue.size(), 1u);
-}
-
-TEST(LoggerTest, CollectMessageInfo_FullQueue) {
-    // Fill the queue to maximum capacity
-    while (!Logger::messageQueue.empty()) {
-        Logger::messageQueue.pop();
-    }
-
-    for (int i = 0; i < Logger::messageQueueSize + 5; i++) {
-        Logger::Instance().CollectMessageInfo("Message " + std::to_string(i));
-    }
-
-    // Queue should remain at maximum capacity
-    EXPECT_EQ(Logger::messageQueue.size(), Logger::messageQueueSize);
-}
-
-// Test CollectKernelLog function
-TEST(LoggerTest, CollectKernelLog_NewThread) {
-    std::thread::id threadId = std::this_thread::get_id();
-    std::string funcName = "testFunction";
-    std::string state = "running";
-
-    Logger::Instance().CollectKernelLog(threadId, funcName, state);
-
-    // Should not crash
-    EXPECT_TRUE(true);
-}
-
-// Test CleanKernelLog function
-TEST(LoggerTest, CleanKernelLog_NonExistentThread) {
-    std::thread::id fakeThreadId;
-    Logger::Instance().CleanKernelLog(fakeThreadId);
-    // Should not crash
-    EXPECT_TRUE(true);
-}
-
-TEST(LoggerTest, CleanKernelLog_ExistingThread) {
-    std::thread::id threadId = std::this_thread::get_id();
-    std::string funcName = "testFunction";
-    std::string state = "running";
-
-    Logger::Instance().CollectKernelLog(threadId, funcName, state);
-    Logger::Instance().CleanKernelLog(threadId);
-    // Should not crash
-    EXPECT_TRUE(true);
-}
-
 // Test SetLogEnable function
 TEST(LoggerTest, SetLogEnable_True) {
     Logger::SetLogEnable(true);

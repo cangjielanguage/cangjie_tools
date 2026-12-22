@@ -34,12 +34,6 @@ const int LOG_FILE_MAX_COUNT = 5;
 
 enum class MessageType { MSG_ERROR = 1, MSG_WARNING = 2, MSG_INFO = 3, MSG_LOG = 4 };
 
-struct KernelLog {
-    std::string date;
-    std::string func;
-    std::string state;
-};
-
 class Logger {
 public:
     ~Logger() noexcept
@@ -86,22 +80,7 @@ public:
 
     static std::string GetLogPath() { return pathBuf; }
 
-    static std::queue<std::string> messageQueue;
-
-    static const int messageQueueSize;
-
-    void CollectMessageInfo(const std::string &message);
-
-    static std::unordered_map<std::thread::id, std::vector<ark::KernelLog>> kernelLog;
-
-    void CollectKernelLog(const std::thread::id &threadId, const std::string &funcName,
-                                 const std::string &state);
-
-    void CleanKernelLog(const std::thread::id &threadId);
-
     static void SetLogEnable(bool enable);
-
-    static std::mutex logMtx;
 
 private:
     Logger()
