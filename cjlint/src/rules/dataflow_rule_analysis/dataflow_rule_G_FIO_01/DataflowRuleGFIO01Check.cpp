@@ -25,9 +25,16 @@ static bool TempFileChecker(std::string path)
     return false;
 }
 
-static bool IsFileInit(const CHIRFuncInfo& info)
+// CHIR passes the receiver at index 0 and the path at index 1 for File.init and Path.init.
+static constexpr size_t INIT_PATH_INDEX = 1;
+
+static bool IsFsInit(const CHIRFuncInfo& info, const char* typeName)
 {
-    return info.funcName == "init" && info.pkgName == "std.fs";
+    if (info.funcName != "init" || info.pkgName != "std.fs" || !info.parentTy) {
+        return false;
+    }
+    const auto* def = info.parentTy->GetCustomTypeDef();
+    return def != nullptr && def->GetSrcCodeIdentifier() == typeName;
 }
 
 static bool IsFileDelete(const CHIRFuncInfo& info)
@@ -38,6 +45,43 @@ static bool IsFileDelete(const CHIRFuncInfo& info)
 static bool IsFileCreate(const CHIRFuncInfo& info)
 {
     return info.funcName == "creat" && info.pkgName == "std.posix";
+}
+
+// For File(Path("..."), ...), recover the original string argument so diagnostics point to the literal.
+static const Value* ResolvePathArg(const Value* path)
+{
+    auto* local = Cangjie::DynamicCast<const LocalVar>(path);
+    auto* load = local != nullptr ? Cangjie::DynamicCast<Load>(local->GetExpr()) : nullptr;
+    if (load == nullptr) {
+        return path;
+    }
+    auto* location = load->GetLocation();
+    for (auto* user : location->GetUsers()) {
+        auto* init = Cangjie::DynamicCast<ApplyBase>(user);
+        if (init == nullptr || !IsFsInit(CommonFunc::GetCHIRFuncInfo(init->GetCallee()), "Path")) {
+            continue;
+        }
+        auto args = init->GetArgs();
+        // Only the Path.init call whose receiver matches the loaded storage initializes this Path.
+        if (args.size() > INIT_PATH_INDEX && args.front() == location) {
+            return args[INIT_PATH_INDEX];
+        }
+    }
+    return nullptr;
+}
+
+static const Value* GetFilePathArg(const ApplyBase* apply, const CHIRFuncInfo& info)
+{
+    if (IsFileCreate(info)) {
+        auto args = apply->GetArgs();
+        return args.empty() ? nullptr : args.front();
+    }
+    // Constructing a Path alone does not open a file.
+    if (!IsFsInit(info, "File")) {
+        return nullptr;
+    }
+    auto args = apply->GetArgs();
+    return args.size() > INIT_PATH_INDEX ? ResolvePathArg(args[INIT_PATH_INDEX]) : nullptr;
 }
 
 static std::string GetFileName(const Value* value)
@@ -55,24 +99,22 @@ static std::string GetFileName(const Value* value)
     return "";
 }
 
-static std::string GetFileName(const Apply* apply, unsigned index)
+static std::string GetRemovedFileName(const ApplyBase* apply)
 {
-    return GetFileName(apply->GetArgs()[index]);
-}
-
-static std::string GetFileName(const TryApply* apply, unsigned index)
-{
-    return GetFileName(apply->GetArgs()[index]);
+    auto args = apply->GetArgs();
+    const auto* path = args.empty() ? nullptr : ResolvePathArg(args.front());
+    return path == nullptr ? "" : GetFileName(path);
 }
 
 template <typename T>
 static void CheckApplyInAnalysisInit(T* apply, std::map<const std::string, size_t>& allocateIdxMap, size_t& allocateIdx)
 {
     auto info = CommonFunc::GetCHIRFuncInfo(apply->GetCallee());
-    if (!IsFileInit(info) && !IsFileCreate(info)) {
+    const auto* path = GetFilePathArg(apply, info);
+    if (path == nullptr) {
         return;
     }
-    auto fileName = IsFileInit(info) ? GetFileName(apply, 1) : GetFileName(apply, 0);
+    auto fileName = GetFileName(path);
     if (!fileName.empty() && TempFileChecker(fileName) && allocateIdxMap.find(fileName) == allocateIdxMap.end()) {
         allocateIdxMap.emplace(fileName, allocateIdx++);
     }
@@ -121,13 +163,12 @@ static void CheckApplyInGetFileName(
     T* apply, std::map<std::string, std::pair<Cangjie::Position, Cangjie::Position>>& fileNamePosMap)
 {
     auto info = CommonFunc::GetCHIRFuncInfo(apply->GetCallee());
-    if (!IsFileInit(info) && !IsFileCreate(info)) {
+    const auto* path = GetFilePathArg(apply, info);
+    if (path == nullptr) {
         return;
     }
-    // 0 and 1 mean different index in the function's parameter list.
-    size_t index = IsFileInit(info) ? 1 : 0;
-    auto fileName = GetFileName(apply, index);
-    auto pos = CommonFunc::GetCodePosition(apply->GetArgs()[index]);
+    auto fileName = GetFileName(path);
+    auto pos = CommonFunc::GetCodePosition(path);
     if (!fileName.empty() && TempFileChecker(fileName) && fileNamePosMap.find(fileName) == fileNamePosMap.end()) {
         fileNamePosMap.emplace(fileName, pos);
     }
@@ -181,16 +222,17 @@ static void CheckApplyInPropagate(
 {
     auto info = CommonFunc::GetCHIRFuncInfo(apply->GetCallee());
     if (IsFileDelete(info)) {
-        auto fileName = GetFileName(apply, 0);
+        auto fileName = GetRemovedFileName(apply);
         if (!fileName.empty() && TempFileChecker(fileName) && allocateIdxMap.find(fileName) != allocateIdxMap.end()) {
             state.Kill(allocateIdxMap[fileName]);
         }
         return;
     }
-    if (!IsFileInit(info) && !IsFileCreate(info)) {
+    const auto* path = GetFilePathArg(apply, info);
+    if (path == nullptr) {
         return;
     }
-    auto fileName = IsFileInit(info) ? GetFileName(apply, 1) : GetFileName(apply, 0);
+    auto fileName = GetFileName(path);
     if (!fileName.empty() && allocateIdxMap.find(fileName) != allocateIdxMap.end()) {
         state.Gen(allocateIdxMap[fileName]);
     }
