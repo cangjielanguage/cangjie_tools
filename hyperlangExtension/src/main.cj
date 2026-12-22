@@ -425,7 +425,7 @@ func parseFile(arkpath: String, outDir: String, jsASTPath: String, gconfig: Glob
     } else if (arkFileName.endsWith(".d.ets")) {
         fileName = prefix + arkFileName.replace(".d.ets", "")
     }
-    fileName = fileName.replace("/", "_").replace("-", "_")
+    fileName = sanitizeIdentifierPart(fileName)
 
     if (!exists(arkJson)) {
         println("Warning: ${arkJson} generation failed! ${arkFileName} is skipped.\n")

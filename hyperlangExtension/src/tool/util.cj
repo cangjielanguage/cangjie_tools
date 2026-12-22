@@ -8,6 +8,34 @@ package hle.tool
 
 import std.ast.*
 import std.collection.*
+import std.regex.{Regex, RegexFlag}
+
+// Sanitize a name fragment that is embedded into a generated Cangjie identifier.
+// Unicode XID_Continue characters are valid inside Cangjie identifiers and are
+// preserved to keep existing generated type names stable. Any other character
+// (for example '@', '.', spaces or braces from a .d.ts file name) is replaced
+// with '_' so untrusted input can neither produce an invalid identifier nor
+// inject code.
+public func sanitizeIdentifierPart(name: String): String {
+    let sanitized = Regex("[^\\p{XID_Continue}]", [RegexFlag.Unicode]).replaceAll(name, "_")
+    if (sanitized.isEmpty()) {
+        return "_"
+    }
+    sanitized
+}
+
+// Convert arbitrary text into a Cangjie string literal, escaping characters that
+// would otherwise terminate the literal or trigger string interpolation. Used for
+// untrusted values such as file-name-derived module names and class names.
+public func toCangjieStringLiteral(value: String): String {
+    var escaped = value.replace("\\", "\\\\")
+    escaped = escaped.replace("\"", "\\\"")
+    escaped = escaped.replace("$", "\\$")
+    escaped = escaped.replace("\n", "\\n")
+    escaped = escaped.replace("\r", "\\r")
+    escaped = escaped.replace("\t", "\\t")
+    "\"" + escaped + "\""
+}
 
 // Escape comment delimiters in untrusted content to prevent block-comment
 // injection (e.g. a d.ts string literal containing "*/" would prematurely
@@ -163,16 +191,17 @@ public func removeTsSuffix(name: String): String {
 
 public func camelToUnderscore(name: String): String {
     var result = StringBuilder()
+    let runes = name.toRuneArray()
     var index = 0
-    for (c in name) {
+    for (c in runes) {
         if (c.isAsciiUpperCase()) {
             // Avoid appending extra '_', eg: Index.d.ts or X_Index.d.ts
-            if (index != 0 && Rune(name[index - 1]) != r"_") {
+            if (index != 0 && runes[index - 1] != r"_") {
                 result.append("_")
             }
-            result.appendFromUtf8(c.toAsciiLowerCase())
+            result.append(c.toAsciiLowerCase().toString())
         } else {
-            result.appendFromUtf8(c)
+            result.append(c.toString())
         }
         index += 1
     }
