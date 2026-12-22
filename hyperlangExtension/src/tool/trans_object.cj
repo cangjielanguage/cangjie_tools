@@ -525,7 +525,9 @@ public class TransObject {
         let propName = Token(TokenKind.IDENTIFIER, arkProp.propKey)
         let propType = arkProp.typeNode.toCJTypeTokens()
         let propAccess = if (arkProp.isStatic()) {
-            quote(getClassConstructorObj($(gconfig.requireModuleName), $(arkName))[$(arkProp.propKey)])
+            let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(gconfig.requireModuleName))
+            let classNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(arkName))
+            quote(getClassConstructorObj($(moduleNameToken), $(classNameToken))[$(arkProp.propKey)])
         } else {
             quote(arkts_object[$(arkProp.propKey)])
         }

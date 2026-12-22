@@ -144,6 +144,7 @@ public class TransMethod {
         let retTypeToken = this.cjRetType.toCJTypeTokens()
 
         let moduleName = gconfig.requireModuleName
+        let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(moduleName))
         let third_param = Tokens()
         if (this.methodType.params.size == 0) {
             third_param.append(quote(EMPTY_ARG))
@@ -162,7 +163,8 @@ public class TransMethod {
         }
 
         let staticConstructor = if (this.isStatic) {
-            Token(TokenKind.IDENTIFIER, "getClassConstructorObj(\"${moduleName}\", \"${this.memberClassName}\"), ")
+            Token(TokenKind.IDENTIFIER,
+                "getClassConstructorObj(${toCangjieStringLiteral(moduleName)}, ${toCangjieStringLiteral(this.memberClassName)}), ")
         } else {
             Token(TokenKind.IDENTIFIER, "")
         }
@@ -175,7 +177,7 @@ public class TransMethod {
 
         let template: Tokens = quote(
             $(prefix) func $(funcName)$(typeParameters)($(paramToken)):$(retTypeToken) $(typeConstraintsToken) {
-                $(cbToken)$(apiToken)<$(retTypeToken)>($(staticConstructor)$(moduleName), $(getArkTSFuncName()), $(third_param))$(forth_param)
+                $(cbToken)$(apiToken)<$(retTypeToken)>($(staticConstructor)$(moduleNameToken), $(getArkTSFuncName()), $(third_param))$(forth_param)
             }
         )
         result.append(template)
@@ -230,7 +232,8 @@ public class TransMethod {
             quote()
         }
         let staticConstructor = if (this.isStatic) {
-            Token(TokenKind.IDENTIFIER, "getClassConstructorObj(\"${moduleName}\", \"${this.memberClassName}\"),")
+            Token(TokenKind.IDENTIFIER,
+                "getClassConstructorObj(${toCangjieStringLiteral(moduleName)}, ${toCangjieStringLiteral(this.memberClassName)}),")
         } else {
             Token(TokenKind.IDENTIFIER, "")
         }
@@ -338,9 +341,11 @@ public class TransMethod {
 
         let resolveRetToken = getAsyncRetToken(this.cjRetType)
         let moduleName = gconfig.requireModuleName
+        let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(moduleName))
 
         let staticConstructor = if (this.isStatic) {
-            Token(TokenKind.IDENTIFIER, "getClassConstructorObj(\"${moduleName}\", \"${this.memberClassName}\"),")
+            Token(TokenKind.IDENTIFIER,
+                "getClassConstructorObj(${toCangjieStringLiteral(moduleName)}, ${toCangjieStringLiteral(this.memberClassName)}),")
         } else {
             Token(TokenKind.IDENTIFIER, "")
         }
@@ -361,7 +366,7 @@ public class TransMethod {
         } else {
             quote(
                 $(prefix) func $(funcName)($(paramToken)): Unit {
-                    $(apiToken)<$(innerType)>($(staticConstructor) $(moduleName), $(getArkTSFuncName()), callback, $(transParam)) $(resolveRetToken)
+                    $(apiToken)<$(innerType)>($(staticConstructor) $(moduleNameToken), $(getArkTSFuncName()), callback, $(transParam)) $(resolveRetToken)
                 }
             )
         }
@@ -376,6 +381,7 @@ public class TransMethod {
 
         let retTypeToken = this.cjRetType.toCJTypeTokens()
         let moduleName = gconfig.requireModuleName
+        let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(moduleName))
         let prefix: ArrayList<Modifier> = cjModifiers |> map {mdf => Modifier(Token(TokenKind.IDENTIFIER, mdf))} |>
             collectArrayList
         let funcName: Token = Token(TokenKind.IDENTIFIER, checkCangjieKeyword(cjName))
@@ -401,7 +407,7 @@ public class TransMethod {
                 quote(jsObjApiCall<$(retTypeToken)>($(staticConstructor) arkts_object, $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS), jsCallback]}))
             }
         } else {
-            quote($(apiToken)<$(retTypeToken)>($(staticConstructor) $(moduleName), $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS), jsCallback]}))
+            quote($(apiToken)<$(retTypeToken)>($(staticConstructor) $(moduleNameToken), $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS), jsCallback]}))
         }
         quote(
             $(prefix) func $(funcName)($(paramToken)):$(retTypeToken) {
@@ -426,6 +432,7 @@ public class TransMethod {
         firstApiCallParamNameToken: Token, staticConstructor: Token, apiToken: Token) {
         let retTypeToken = this.cjRetType.toCJTypeTokens()
         let moduleName = gconfig.requireModuleName
+        let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(moduleName))
         let prefix: ArrayList<Modifier> = cjModifiers |> map {mdf => Modifier(Token(TokenKind.IDENTIFIER, mdf))} |>
             collectArrayList
         let funcName: Token = Token(TokenKind.IDENTIFIER, checkCangjieKeyword(cjName))
@@ -436,12 +443,12 @@ public class TransMethod {
         let ifCall = if (isMember) {
             quote(jsObjApiCall<$(retTypeToken)>($(staticConstructor) arkts_object, $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS), jsCallback ?? ctx.undefined().toJSValue()]}))
         } else {
-            quote($(apiToken)<$(retTypeToken)>($(moduleName), $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS), jsCallback ?? ctx.undefined().toJSValue()]}))
+            quote($(apiToken)<$(retTypeToken)>($(moduleNameToken), $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS), jsCallback ?? ctx.undefined().toJSValue()]}))
         }
         let elseCall = if (isMember) {
             quote(jsObjApiCall<$(retTypeToken)>($(staticConstructor) arkts_object, $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS)] }))
         } else {
-            quote($(apiToken)<$(retTypeToken)>($(moduleName), $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS)] }))
+            quote($(apiToken)<$(retTypeToken)>($(moduleNameToken), $(getArkTSFuncName()), {ctx => [$(apiCallParamsToJS)] }))
         }
 
         if (callbackParam.optional) {
@@ -480,7 +487,8 @@ public class TransMethod {
         paramToken: Tokens, firstApiCallParamNameToken: Token) {
         let moduleName = gconfig.requireModuleName
         let staticConstructor = if (this.isStatic) {
-            Token(TokenKind.IDENTIFIER, "getClassConstructorObj(\"${moduleName}\", \"${this.memberClassName}\"),")
+            Token(TokenKind.IDENTIFIER,
+                "getClassConstructorObj(${toCangjieStringLiteral(moduleName)}, ${toCangjieStringLiteral(this.memberClassName)}),")
         } else {
             Token(TokenKind.IDENTIFIER, "")
         }
@@ -552,6 +560,7 @@ public class TransMethod {
             collectArrayList
 
         let moduleName = gconfig.arkTSMoudleName
+        let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(moduleName))
         let modulePrefix = gconfig.requireModulePrefixToken
         let paramToken = paramListToCJ()
         var args = (parametersToJS(quote(ctx)) |> reduce {l: Tokens, r: Tokens => l + commaToken + r})
@@ -559,7 +568,7 @@ public class TransMethod {
         if (this.methodType.parameters.size > 1) {
             args = Tokens([Token(TokenKind.LSQUARE)]) + args + Tokens([Token(TokenKind.RSQUARE)])
         }
-        let quotedClass = quote($(className))
+        let quotedClass = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(className))
 
         if (superCall) {
             result.append(
@@ -568,7 +577,7 @@ public class TransMethod {
                 $(prefix) init($(paramToken)) {
                     super(checkThreadAndCall<JSObject>(getMainContext()) {
                         ctx =>
-                            let clazz = getClassConstructorObj($(moduleName), $(quotedClass)).toJSValue().asClass()
+                            let clazz = getClassConstructorObj($(moduleNameToken), $(quotedClass)).toJSValue().asClass()
                             clazz.new($(args)).asObject()
                     })
                 })
@@ -577,8 +586,8 @@ public class TransMethod {
                 $(prefix) init($(paramToken)) {
                     super(checkThreadAndCall<JSObject>(getMainContext()) {
                         ctx =>
-                            let module = getJSModule(ctx, $(moduleName), $(modulePrefix))
-                            let clazz = getClassConstructorObj($(moduleName), $(quotedClass)).toJSValue().asClass()
+                            let module = getJSModule(ctx, $(moduleNameToken), $(modulePrefix))
+                            let clazz = getClassConstructorObj($(moduleNameToken), $(quotedClass)).toJSValue().asClass()
                             clazz.new($(args)).asObject()
                     })
                 })
@@ -590,7 +599,7 @@ public class TransMethod {
                 $(prefix) init($(paramToken)) {
                     arkts_object = checkThreadAndCall<JSObject>(getMainContext()) {
                         ctx =>
-                            let clazz = getClassConstructorObj($(moduleName), $(quotedClass)).toJSValue().asClass()
+                            let clazz = getClassConstructorObj($(moduleNameToken), $(quotedClass)).toJSValue().asClass()
                             clazz.new($(args)).asObject()
                     }
                 })
@@ -599,8 +608,8 @@ public class TransMethod {
                 $(prefix) init($(paramToken)) {
                     arkts_object = checkThreadAndCall<JSObject>(getMainContext()) {
                         ctx =>
-                            let module = getJSModule(ctx, $(moduleName), $(modulePrefix))
-                            let clazz = getClassConstructorObj($(moduleName), $(quotedClass)).toJSValue().asClass()
+                            let module = getJSModule(ctx, $(moduleNameToken), $(modulePrefix))
+                            let clazz = getClassConstructorObj($(moduleNameToken), $(quotedClass)).toJSValue().asClass()
                             clazz.new($(args)).asObject()
                     }
                 })

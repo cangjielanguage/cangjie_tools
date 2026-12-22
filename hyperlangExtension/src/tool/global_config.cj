@@ -47,7 +47,7 @@ public class GlobalConfig {
         this.moduleFullName = _moduleFullName
         this.outPath = _outPath
         this.arkTSMoudleName = _arkTSMoudleName
-        this.fileName = fileName
+        this.fileName = sanitizeIdentifierPart(fileName)
 
         if (moduleFullName.contains("@hms")) {
             isHms = true
@@ -360,7 +360,7 @@ public class GlobalConfig {
             }
             let tempName = ty.toString().replace(" ", "")
             let paramIndex = count.fetchAdd(1)
-            let paramName = "AutoGenType${paramIndex}In${fileName}"
+            let paramName = "AutoGenType${paramIndex}In${sanitizeIdentifierPart(fileName)}"
             if (!isTopLevelTSUnion) {
                 requiredUnionMembers.add((paramName, ty, result))
             }
@@ -461,8 +461,8 @@ public class GlobalConfig {
                     var objectType = ObjectType()
                     objectType.properties = propertiesNew
                     let paramIndex = count.fetchAdd(1)
-                    let paramName = "AutoGenType${paramIndex}In${fileName}"
-                    let temp = generics |> map {item => 
+                    let paramName = "AutoGenType${paramIndex}In${sanitizeIdentifierPart(fileName)}"
+                    let temp = generics |> map {item =>
                         let result = TypeParameter()
                         result.name = item
                         result
