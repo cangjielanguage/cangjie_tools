@@ -12,19 +12,20 @@ import std.env.*
 import std.fs.*
 
 @When[os == "macOS"]
-private func exportCjlintDylib(): HashMap<String, String> {
-    let envMap = HashMap<String, String>()
-
-    if (let Some(home) <- getVariable("CANGJIE_HOME") ){
-        envMap["DYLD_FALLBACK_LIBRARY_PATH"] = "${home}/tools/lib:"
+private func exportCjlintDylib(): ?EnvironmentBuilder {
+    if (let Some(home) <- getVariable("CANGJIE_HOME")) {
+        let builder = EnvironmentBuilder()
+        builder.prepend(LD_PATH, "${home}/tools/lib")
+        return builder
     }
-    return envMap
+    return None
 }
 
 @When[os != "macOS"]
-private func exportCjlintDylib(): HashMap<String, String> {
-    return HashMap<String, String>()
+private func exportCjlintDylib(): ?EnvironmentBuilder {
+    return None
 }
+
 // Use cjlint to check codes in srcDir
 func buildCodeCheck(buildConfig: BuildConfig): Bool {
     if (!buildConfig.isLint) {
@@ -45,7 +46,8 @@ func doLint(tomlInfo: TomlInfo, isVerbose: Bool, targetDir!: String = TARGET): B
                 let cmdStr: String = "cjlint -f ${path} 2>&1"
                 println("check codes in ${path}: ${cmdStr}")
             }
-            let (flag, outInfo, errInfo) = execWithOutput("cjlint", ArrayList<String>(["-f", path.toString()]), envMap: cjlintEnv, spawnForScript: true)
+            let (flag, outInfo, errInfo) = execWithOutput("cjlint", ArrayList<String>(["-f", path.toString()]),
+                envBuilder: cjlintEnv, spawnForScript: true)
             let output: String = errInfo + outInfo
             print(output)
             totalflag &&= flag
@@ -68,7 +70,8 @@ func doLint(tomlInfo: TomlInfo, isVerbose: Bool, targetDir!: String = TARGET): B
             println("check codes in ${tomlInfo.pkg.srcDir.value}: ${cmdStr}")
         }
         let cjlintEnv = exportCjlintDylib()
-        let (flag, outInfo, errInfo) = execWithOutput("cjlint", ArrayList<String>(["-f", tomlInfo.pkg.srcDir.value]), envMap: cjlintEnv, spawnForScript: true)
+        let (flag, outInfo, errInfo) = execWithOutput("cjlint", ArrayList<String>(["-f", tomlInfo.pkg.srcDir.value]),
+            envBuilder: cjlintEnv, spawnForScript: true)
         let output: String = errInfo + outInfo
         print(output)
         if (!flag) {
