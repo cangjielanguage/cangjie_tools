@@ -369,7 +369,7 @@ func addInstallList(installConfig: InstallConfig, moduleName: String, binName: S
 
 func cleanProject(installConfig: InstallConfig): Bool {
     installConfig.globalConfig.targetDir = getPath(installConfig.globalConfig.rootPath, TARGET)
-    return doClean(installConfig.globalConfig.rootPath, installConfig.globalConfig.targetDir, false)
+    return cleanBuildArtifacts(installConfig.globalConfig.rootPath, installConfig.globalConfig.targetDir, false)
 }
 
 public func doInstallList(rootPath: String): Unit {

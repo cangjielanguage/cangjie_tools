@@ -12,6 +12,10 @@ import cjpm.config.*
 
 // Command clean implement.
 public func doClean(rootPath: String, cmdDir: String, isDebug: Bool): Bool {
+    return cleanBuildArtifacts(rootPath, cmdDir, isDebug) && cleanCov(rootPath)
+}
+
+func cleanBuildArtifacts(rootPath: String, cmdDir: String, isDebug: Bool): Bool {
     let tomlInfo: TomlInfo = loadModuleFile(rootPath) ?? return false
     let (flag, errInfo) = tomlInfo.isCompatible()
     if (!flag) {
@@ -63,7 +67,7 @@ public func doClean(rootPath: String, cmdDir: String, isDebug: Bool): Bool {
         }
     }
 
-    return cleanCov(rootPath)
+    return true
 }
 
 func getConfigFileDir(rootPath: String, tomlInfo: TomlInfo): (Bool, String) {
