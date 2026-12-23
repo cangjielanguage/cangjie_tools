@@ -79,15 +79,33 @@ nlohmann::ordered_json CodeCheckDiagnostic::ToJsonValue() const
     return jsonObj;
 }
 
+static void AppendQuotedCsvField(std::string& csv, const std::string& field)
+{
+    csv.push_back('"');
+    for (char ch : field) {
+        if (ch == '"') {
+            csv.push_back('"');
+        }
+        csv.push_back(ch);
+    }
+    csv.push_back('"');
+}
+
 std::string CodeCheckDiagnostic::ToCsvValue() const
 {
     std::string csvValue;
-    (void)csvValue.append(path).append(",");
+    if (path.find_first_of(",\"\r\n") == std::string::npos) {
+        (void)csvValue.append(path);
+    } else {
+        AppendQuotedCsvField(csvValue, path);
+    }
+    csvValue.push_back(',');
     (void)csvValue.append(std::to_string(start.line)).append(",");
     (void)csvValue.append(std::to_string(start.column)).append(",");
     (void)csvValue.append(std::to_string(end.line)).append(",");
     (void)csvValue.append(std::to_string(end.column)).append(",");
-    (void)csvValue.append("\"").append(diagMessage).append("\"").append(",");
+    AppendQuotedCsvField(csvValue, diagMessage);
+    csvValue.push_back(',');
     (void)csvValue.append(CODE_CHECK_DIAG_NAMES[static_cast<int>(kind)]).append(",");
     (void)csvValue.append(CODE_CHECK_CLEARANCE_REQUIREMENT_NAMES[static_cast<int>(diagCategory)]).append("\n");
     return csvValue;
