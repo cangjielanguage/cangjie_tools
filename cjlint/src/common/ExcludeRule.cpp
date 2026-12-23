@@ -55,16 +55,33 @@ static void ReplaceAllButLastUnsafely(std::string &str, const std::string src, c
     str = std::move(newStr);
 }
 
+static std::string EscapeRegexPath(const std::string& path)
+{
+    static const std::string specialChars = R"(\.^$|()[]{}*+?)";
+    std::string result;
+    result.reserve(path.size());
+    for (const char ch : path) {
+        if (specialChars.find(ch) != std::string::npos) {
+            result += '\\';
+        }
+        result += ch;
+    }
+    return result;
+}
+
 ExcludeRule::ExcludeRule(std::string srcFileDir, std::string exclude)
 {
     ReplaceAllSafely(srcFileDir, "\\", "/");
     ReplaceAllSafely(exclude, "\\", "/");
     Preprocess(exclude);
+    if (!isValid) {
+        return;
+    }
     MatchSignModification(exclude);
     if (srcFileDir.back() != '/') {
         srcFileDir += "/";
     }
-    this->excludeRegexStr = srcFileDir + exclude;
+    this->excludeRegexStr = EscapeRegexPath(srcFileDir) + exclude;
 #ifdef _WIN32
     ReplaceAllSafely(this->excludeRegexStr, "/", "\\\\");
 #endif
@@ -106,6 +123,7 @@ void ExcludeRule::Preprocess(std::string &regexStr)
 
     if (regexStr.empty()) {
         isValid = false;
+        return;
     }
 
     // Ignore comment.

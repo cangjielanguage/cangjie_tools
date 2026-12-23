@@ -272,6 +272,10 @@ static int CheckInitialContext()
     ConfigContext& configContext = ConfigContext::GetInstance();
     // Check src directory
     auto srcFileDirs = configContext.GetSrcFileDir();
+    if (srcFileDirs.empty()) {
+        Errorln("Specify at least one source directory with -f.");
+        return ERR;
+    }
     for (size_t index = 0; index < srcFileDirs.size(); index++) {
         auto srcFileDir = configContext.GetSrcFileDir()[index];
         if (srcFileDir.empty()) {
@@ -348,7 +352,6 @@ static int CJLintHelper(const ParamsInCJLint& strsInCJLint)
     }
     if (!strsInCJLint.cjoPath.empty()) {
         configContext.SetCjoPath(strsInCJLint.cjoPath);
-        excludeInputList.emplace_back(strsInCJLint.cjoPath);
     }
     if ((CheckInitialContext() != OK) || (CheckExcludeContext(excludeInputList) != OK)) {
         return ERR;
