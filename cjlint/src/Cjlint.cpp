@@ -228,9 +228,6 @@ static int CheckCode()
     AnalyseComments(multiCjlintIgnore, finalCjlintIgoreInfos);
     diagEngine.SetCjlintIgnoreInfos(finalCjlintIgoreInfos);
 
-    if (!reportFile.empty()) {
-        diagEngine.SetReportToFile(reportFile, format);
-    }
     std::string path = configContext.GetModulesDir();
     if (path.empty()) {
         path = configContext.GetCangjieHomePath();
@@ -243,10 +240,12 @@ static int CheckCode()
 
     auto checker = Checker(&diagEngine);
     auto res = checker.CheckCode();
-    if (!reportFile.empty() && !diagEngine.DiagnosticToFile()) {
-        return ERR;
+    // Do not let the destructor overwrite a report when checking could not start.
+    if (reportFile.empty() || res == ERR) {
+        return res;
     }
-    return res;
+    diagEngine.SetReportToFile(reportFile, format);
+    return diagEngine.DiagnosticToFile() ? res : ERR;
 }
 
 static int CheckAndSetCangjieHome(const char** envp)
