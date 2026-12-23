@@ -14,6 +14,7 @@ public class TransEnum {
     var name: String = ""
 
     let keys: ArrayList<String> = ArrayList<String>()
+    let cjKeys: ArrayList<String> = ArrayList<String>()
     let values: ArrayList<String> = ArrayList<String>()
     let tips: ArrayList<String> = ArrayList<String>()
     var comment: String = ""
@@ -48,13 +49,13 @@ public class TransEnum {
             }
             if (v == "") {
                 //按顺序赋一个默认值
-                this.keys.add(k)
+                this.addKey(k)
                 let currentV = max(i, lastGivenNum + 1)
                 this.values.add(currentV.toString())
                 this.tips.add(" //todo: please check the value")
                 lastGivenNum = currentV
             } else if (v.startsWith("'") && v.endsWith("'")) {
-                this.keys.add(k)
+                this.addKey(k)
                 this.isNumber = false //意味着是字符串枚举
                 this.values.add(v.replace("'", ""))
                 this.tips.add(" //todo: please check the value")
@@ -65,17 +66,23 @@ public class TransEnum {
                     v
                 }
                 if (let Some(enumValue) <- Int64.tryParse(vv)) {
-                    this.keys.add(k)
+                    this.addKey(k)
                     this.values.add(vv)
                     lastGivenNum = enumValue
                 } else {
                     this.isNumber = false
-                    this.keys.add(k)
+                    this.addKey(k)
                     this.values.add(v)
                 }
                 this.tips.add("")
             }
         }
+    }
+
+    // keys keeps raw d.ts names for toString; cjKeys is the identifier-safe form used in generated code.
+    private func addKey(k: String): Unit {
+        this.keys.add(k)
+        this.cjKeys.add(checkCangjieKeyword(toCJIdentifier(k)))
     }
 
     public func generate(): Tokens {
@@ -86,7 +93,7 @@ public class TransEnum {
 
         token.append(quote(public enum $(nameToken) <: ToString & Equatable<$(nameToken)> {) + nl)
         for (i in 0..keys.size) {
-            let keyToken = Token(TokenKind.IDENTIFIER, keys[i])
+            let keyToken = Token(TokenKind.IDENTIFIER, cjKeys[i])
             token.append(quote(| $(keyToken)))
             if (i != keys.size - 1) {
                 token.append(nl)
@@ -111,13 +118,14 @@ public class TransEnum {
 
     private func addGetJSVHelper() {
         for (i in 0..keys.size) {
-            let keyToken = Token(TokenKind.IDENTIFIER, keys[i])
+            let keyToken = Token(TokenKind.IDENTIFIER, cjKeys[i])
             let tip = Token(TokenKind.IDENTIFIER, tips[i])
             if (isNumber) {
                 let valueToken = Token(TokenKind.INTEGER_LITERAL, values[i])
                 token.append(quote(case $(keyToken) => $(valueToken)$(tip)) + nl)
             } else {
-                token.append(quote(case $(keyToken) => $(values[i])$(tip)) + nl)
+                let valueToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(values[i]))
+                token.append(quote(case $(keyToken) => $(valueToken)$(tip)) + nl)
             }
         }
     }
@@ -133,13 +141,14 @@ public class TransEnum {
 
     private func addParseJSVHelper() {
         for (i in 0..keys.size) {
-            let keyToken = Token(TokenKind.IDENTIFIER, keys[i])
+            let keyToken = Token(TokenKind.IDENTIFIER, cjKeys[i])
             let tip = Token(TokenKind.IDENTIFIER, tips[i])
             if (isNumber) {
                 let valueToken = Token(TokenKind.INTEGER_LITERAL, values[i])
                 token.append(quote(case $(valueToken) => $(keyToken)$(tip)) + nl)
             } else {
-                token.append(quote(case $(values[i]) => $(keyToken)$(tip)) + nl)
+                let valueToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(values[i]))
+                token.append(quote(case $(valueToken) => $(keyToken)$(tip)) + nl)
             }
         }
     }
@@ -173,8 +182,9 @@ public class TransEnum {
 
     private func addToStringhelper() {
         for (i in 0..keys.size) {
-            let keyToken = Token(TokenKind.IDENTIFIER, keys[i])
-            token.append(quote(case $(keyToken) => $(keys[i])) + nl)
+            let keyToken = Token(TokenKind.IDENTIFIER, cjKeys[i])
+            let keyTextToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(keys[i]))
+            token.append(quote(case $(keyToken) => $(keyTextToken)) + nl)
         }
     }
 
@@ -200,7 +210,7 @@ public class TransEnum {
             quote(public override operator func ==(that: $(nameToken)): Bool {
             match ((this, that)) {) + nl)
         for (i in 0..keys.size) {
-            let keyToken = Token(TokenKind.IDENTIFIER, keys[i])
+            let keyToken = Token(TokenKind.IDENTIFIER, cjKeys[i])
             token.append(quote(case ($(keyToken), $(keyToken)) => true) + nl)
         }
         token.append(quote(case _ => false) + nl)

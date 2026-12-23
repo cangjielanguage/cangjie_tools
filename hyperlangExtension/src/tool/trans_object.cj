@@ -95,6 +95,8 @@ public class TransObject {
         for (i in 0..totalProperties.size) {
             let arkProp = totalProperties[i]
             var proName = Token(TokenKind.IDENTIFIER, arkProp.cjKey)
+            // propKey is raw d.ts text; escape it for the generated JS-side string literal.
+            let propKeyToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(arkProp.propKey))
             let proType = arkProp.typeNode.toCJTypeTokens()
             let tsType = arkProp.typeNode
             let ctxToken = Tokens(Token(TokenKind.IDENTIFIER, "context"))
@@ -111,18 +113,18 @@ public class TransObject {
                 if (arkProp.isOptional && arkProp.defValue.isNone()) {
                     let toJs = tsType.toJSValue(gconfig, quote(v), ctxToken)
                     quote(if$(space)(let Some(v) <- $(proName)) {
-                            obj[$(arkProp.propKey)] = $(toJs)
+                            obj[$(propKeyToken)] = $(toJs)
                         })
                 } else {
                     let toJs = tsType.toJSValue(gconfig, quote($(proName)), ctxToken)
-                    quote(obj[$(arkProp.propKey)]= $(toJs))
+                    quote(obj[$(propKeyToken)]= $(toJs))
                 })
 
             // generate fromJS statement for this field
             if (arkProp.isOptional) {
                 fromJSValueItem.append(quote($(proName): ))
             }
-            let fromJs = tsType.fromJSValue(gconfig, quote(obj[$(arkProp.propKey)]), ctxToken,
+            let fromJs = tsType.fromJSValue(gconfig, quote(obj[$(propKeyToken)]), ctxToken,
                 isOptional: arkProp.isOptional, initValue: arkProp.defValue)
             fromJSValueItem.append(fromJs)
 
@@ -308,8 +310,9 @@ public class TransObject {
                 let proName = Token(TokenKind.IDENTIFIER, arkProp.cjKey)
                 fromJSValueItem.append(quote($(proName): ))
             }
-            let fromJs = tsType.fromJSValue(gconfig, quote(arkts_object[$(arkProp.propKey)]), ctxToken,
-                isOptional: arkProp.isOptional, initValue: arkProp.defValue)
+            let fromJs = tsType.fromJSValue(gconfig,
+                quote(arkts_object[$(Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(arkProp.propKey)))]),
+                ctxToken, isOptional: arkProp.isOptional, initValue: arkProp.defValue)
             fromJSValueItem.append(fromJs)
 
             if (!isLast) {
@@ -522,14 +525,16 @@ public class TransObject {
             }
         }
         propertyDeclare.append(Token(TokenKind.COMMENT, arkProp.comment))
-        let propName = Token(TokenKind.IDENTIFIER, arkProp.propKey)
+        // propKey is raw d.ts text; use cjKey for the Cangjie prop name and an escaped literal for JS-side key access.
+        let propName = Token(TokenKind.IDENTIFIER, arkProp.cjKey)
+        let propKeyToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(arkProp.propKey))
         let propType = arkProp.typeNode.toCJTypeTokens()
         let propAccess = if (arkProp.isStatic()) {
             let moduleNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(gconfig.requireModuleName))
             let classNameToken = Token(TokenKind.IDENTIFIER, toCangjieStringLiteral(arkName))
-            quote(getClassConstructorObj($(moduleNameToken), $(classNameToken))[$(arkProp.propKey)])
+            quote(getClassConstructorObj($(moduleNameToken), $(classNameToken))[$(propKeyToken)])
         } else {
-            quote(arkts_object[$(arkProp.propKey)])
+            quote(arkts_object[$(propKeyToken)])
         }
 
         let ctxToken = quote(ctx)

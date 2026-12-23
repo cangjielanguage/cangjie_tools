@@ -96,6 +96,13 @@ main(args: Array<String>) {
     }
     parseCommandLine(pa)
 
+    if (!cla.cjModuleName.isEmpty()) {
+        if (!isValidCJPackageName(cla.cjModuleName)) {
+            println("Error: invalid module name '${cla.cjModuleName}', expected a Cangjie package name like 'a.b.c'")
+            return 1
+        }
+    }
+
     if (cla.bindings2C) {
         println("========Generate C to cangjie bindings Begins!========")
         let dir = Path(cla.outDir)
@@ -120,7 +127,7 @@ main(args: Array<String>) {
             }
 
             let futureList = ArrayList<Future<Int64>>()
-            fileInfos |> forEach { fileInfo => 
+            fileInfos |> forEach { fileInfo =>
                 let future = spawn {
                     generateCangjieBindingsForC(cla.cjModuleName, fileInfo.path.toString(), dir.toString())
                 }
@@ -150,7 +157,7 @@ main(args: Array<String>) {
 
     // we want to get `lz4js` from `src/dtsparser/node_modules/@types/lz4js/`
     var moduleNameTemp = cla.cjModuleName
-    
+
     if (!cla.directoryPath.isEmpty() && moduleNameTemp == "") {
         if (!cla.directoryPath.endsWith("/")) {
             cla.directoryPath += "/"
@@ -196,7 +203,7 @@ func generateCangjieBindingsForC(moduleName: String, filePath: String, outDir: S
     let outputFileName = getFileName(filePath).replace(".h", ".cj")
 
     let result = if (cla.autoDect) {"--no-detect-include-path"} else {""}
-    println("The command is: ${cla.bindingsPath} --auto-cstring --array-pointers-in-args --no-layout-test " + result + " -p " + 
+    println("The command is: ${cla.bindingsPath} --auto-cstring --array-pointers-in-args --no-layout-test " + result + " -p " +
         moduleName + " -o " + outDir + outputFileName + " " + filePath + " -- " + cla.clangArgs)
 
     let cjbindArguments = ArrayList<String>(["--auto-cstring", "--array-pointers-in-args", "--no-layout-test"])
@@ -275,7 +282,7 @@ func parseMultipleFiles(moduleNameTemp: String): Bool {
 
     // collect parent properties and methods in the whole module
     let gconfigMap = TreeMap<String, GlobalConfig>()  // TreeMap auto-sorts by key
-    
+
     for (_ in 0..gconfigList.size) {
         if (let Some(gconfig) <- gconfigList.remove()) {
             gconfigMap[gconfig.module] = gconfig
@@ -632,7 +639,7 @@ func dfs(contents: JsonValue, track: ArrayList<String>, transform: Transform): U
 
     //解析symbols
     match (dms.get("symbols")) {
-        case symbols: DataModelStruct => 
+        case symbols: DataModelStruct =>
             let tmpMap = HashMap<String, String>.deserialize(symbols)
             for ((k, v) in tmpMap) {
                 transform.symbols[k] = v
