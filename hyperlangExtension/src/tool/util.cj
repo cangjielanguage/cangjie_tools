@@ -10,6 +10,26 @@ import std.ast.*
 import std.collection.*
 import std.regex.{Regex, RegexFlag}
 
+// Identifier and package-name tables shared by the sanitizer helpers. Regex is immutable after construction
+// and matches/replaceAll are read-only, so the static instances are safe to reuse across threads.
+private struct CjNameTables {
+    static let XID_START_REGEX = Regex("^\\p{XID_Start}", [RegexFlag.Unicode])
+    static let NON_XID_CONTINUE_REGEX = Regex("[^\\p{XID_Continue}]", [RegexFlag.Unicode])
+    // Contextual keywords accepted as identifiers in package declarations (ParserImpl::SkipKeyWordIdentifier).
+    static let CONTEXTUAL_KEYWORDS: Array<String> = ["public", "private", "internal", "protected", "override",
+        "redef", "abstract", "sealed", "open", "common", "specific", "features"]
+    // Words that cannot be a package-name segment: the default-mode hard keywords (Tokens.inc, minus the
+    // contextual keywords above), the '_' wildcard, and 'true'/'false' which lex as boolean literals. The
+    // eh/local-mode-only words are plain identifiers by default (Lexer.cpp LookupKeyword) and stay accepted.
+    static let RESERVED_PACKAGE_WORDS: Array<String> = ["as", "_", "Int8", "Int16", "Int32", "Int64", "IntNative",
+        "UInt8", "UInt16", "UInt32", "UInt64", "UIntNative", "Float16", "Float32", "Float64", "Rune", "Bool",
+        "Nothing", "Unit", "struct", "enum", "VArray", "This", "package", "import", "class", "interface", "func",
+        "macro", "quote", "let", "var", "const", "type", "init", "this", "super", "if", "else", "case", "try",
+        "catch", "finally", "for", "do", "while", "throw", "return", "continue", "break", "in", "is", "match",
+        "where", "extend", "with", "prop", "static", "foreign", "inout", "mut", "unsafe", "operator", "spawn",
+        "synchronized", "main", "true", "false"]
+}
+
 // Sanitize a name fragment that is embedded into a generated Cangjie identifier.
 // Unicode XID_Continue characters are valid inside Cangjie identifiers and are
 // preserved to keep existing generated type names stable. Any other character
@@ -17,24 +37,50 @@ import std.regex.{Regex, RegexFlag}
 // with '_' so untrusted input can neither produce an invalid identifier nor
 // inject code.
 public func sanitizeIdentifierPart(name: String): String {
-    let sanitized = Regex("[^\\p{XID_Continue}]", [RegexFlag.Unicode]).replaceAll(name, "_")
+    let sanitized = CjNameTables.NON_XID_CONTINUE_REGEX.replaceAll(name, "_")
     if (sanitized.isEmpty()) {
         return "_"
     }
     sanitized
 }
 
-// Convert arbitrary text into a Cangjie string literal, escaping characters that
-// would otherwise terminate the literal or trigger string interpolation. Used for
-// untrusted values such as file-name-derived module names and class names.
+// Format a byte (<= 0xFF) as two lowercase hex digits.
+private func byteHexDigits(u: UInt32): String {
+    let digits = "0123456789abcdef"
+    let hi = digits[Int64(u >> 4)]
+    let lo = digits[Int64(u & 0x0F)]
+    "${Rune(UInt32(hi)).toString()}${Rune(UInt32(lo)).toString()}"
+}
+
+// Convert arbitrary text into a Cangjie string literal, escaping characters that would otherwise terminate the
+// literal or trigger string interpolation. Control characters (C0 range and DEL) are emitted with the compiler's
+// legal escapes or \u{...} so no raw control byte reaches generated source. Used for untrusted values such as
+// file-name-derived module names, class names and @default string contents.
 public func toCangjieStringLiteral(value: String): String {
-    var escaped = value.replace("\\", "\\\\")
-    escaped = escaped.replace("\"", "\\\"")
-    escaped = escaped.replace("$", "\\$")
-    escaped = escaped.replace("\n", "\\n")
-    escaped = escaped.replace("\r", "\\r")
-    escaped = escaped.replace("\t", "\\t")
-    "\"" + escaped + "\""
+    let escaped = StringBuilder()
+    // iterate the rune array: for-in over String yields UTF-8 bytes, not runes
+    for (c in value.toRuneArray()) {
+        match (UInt32(c)) {
+            case 0x5C => escaped.append("\\\\") // backslash
+            case 0x22 => escaped.append("\\\"") // double quote
+            case 0x24 => escaped.append("\\$") // '$' would start interpolation
+            case 0x0A => escaped.append("\\n")
+            case 0x0D => escaped.append("\\r")
+            case 0x09 => escaped.append("\\t")
+            case 0x08 => escaped.append("\\b")
+            case 0x0C => escaped.append("\\f")
+            case 0x0B => escaped.append("\\v")
+            case 0x00 => escaped.append("\\0")
+            case _ =>
+                let u = UInt32(c)
+                if (u < 0x20 || u == 0x7F) {
+                    escaped.append("\\u{${byteHexDigits(u)}}")
+                } else {
+                    escaped.append(c.toString())
+                }
+        }
+    }
+    "\"" + escaped.toString() + "\""
 }
 
 // Escape comment delimiters in untrusted content to prevent block-comment
@@ -42,6 +88,85 @@ public func toCangjieStringLiteral(value: String): String {
 // close an enclosing /* ... */ comment and leak code outside it).
 public func escapeComment(s: String): String {
     s.replace("*/", "*\\/").replace("/*", "/\\*")
+}
+
+// Map raw untrusted text to a legal standalone Cangjie identifier: keep XID characters, replace the rest
+// with '_', and prefix '_' when the first character would not be XID_Start. Unlike sanitizeIdentifierPart,
+// this handles names used directly as identifiers rather than fragments behind a legal prefix.
+public func toCJIdentifier(name: String): String {
+    let cleaned = sanitizeIdentifierPart(name)
+    if (cleaned.startsWith("_") || CjNameTables.XID_START_REGEX.matches(cleaned)) {
+        return cleaned
+    }
+    "_" + cleaned
+}
+
+// Check a package name segment: a Cangjie identifier or a contextual keyword.
+private func isCJPackageSegment(seg: String): Bool {
+    if (seg.isEmpty()) {
+        return false
+    }
+    if (seg != toCJIdentifier(seg)) {
+        return false
+    }
+    if (CjNameTables.CONTEXTUAL_KEYWORDS.contains(seg)) {
+        return true
+    }
+    !CjNameTables.RESERVED_PACKAGE_WORDS.contains(seg)
+}
+
+// Best-effort normalize arbitrary text (e.g. a directory or file name) into a legal Cangjie package name:
+// split on '.', keep segments that are already legal package segments verbatim, and sanitize every other
+// segment into a legal identifier, appending '_' when the result would be a reserved word or the bare '_'.
+// Segments are blank-trimmed first so that directory names like 'lib .api' derive 'lib.api', matching the
+// name cjc parses out of the historical 'package tpclib .api' output.
+public func sanitizeCJPackageName(name: String): String {
+    if (name.isEmpty()) {
+        return name
+    }
+    let fixed = ArrayList<String>()
+    for (seg in name.split(".")) {
+        let trimmed = trimPackageBlanks(seg)
+        if (isCJPackageSegment(trimmed)) {
+            fixed.add(trimmed)
+        } else {
+            var sanitized = toCJIdentifier(trimmed)
+            if (!isCJPackageSegment(sanitized)) {
+                sanitized = "${sanitized}_"
+            }
+            fixed.add(sanitized)
+        }
+    }
+    String.join(fixed.toArray(), delimiter: ".")
+}
+
+// Blank characters the Cangjie lexer skips between tokens (LexerImpl::Scan); '\v' is not skipped and must
+// stay rejected in package names.
+private func trimPackageBlanks(s: String): String {
+    s.trimStart(" \t\f").trimEnd(" \t\f")
+}
+
+// Check a module name is a legal Cangjie package name per ParserImpl::ParsePackageHeader: an optional
+// 'org::' prefix followed by dot-separated segments that are identifiers or contextual keywords. The
+// 200-byte package-name length limit is left to cjc: it normalizes identifiers to NFC before applying
+// that limit, so counting raw bytes here would wrongly reject NFD names cjc accepts.
+public func isValidCJPackageName(name: String): Bool {
+    var body = name
+    if (let Some(i) <- name.indexOf("::")) {
+        if (!isCJPackageSegment(trimPackageBlanks(name[..i]))) {
+            return false
+        }
+        body = name[i + 2..]
+        if (body.contains("::")) {
+            return false
+        }
+    }
+    for (seg in body.split(".")) {
+        if (!isCJPackageSegment(trimPackageBlanks(seg))) {
+            return false
+        }
+    }
+    true
 }
 
 // Safely wrap raw d.ts comment text (which may include its own // or /* */

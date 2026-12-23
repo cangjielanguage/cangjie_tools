@@ -88,15 +88,438 @@ public func isUserDefinedName(name: String): Bool {
     }
 }
 
-// 判断 @default 提取值能否安全透传为 Cangjie 表达式：
-// 带成对双引号的字符串字面量，其内部的注释定界符无害；
-// 未加引号的字面量（数字/布尔等）不允许携带块注释定界符，
-// 否则该值被注释包裹路径包裹时会提前闭合块注释，造成代码注入
-public func isSafeDefaultValue(value: String): Bool {
-    if (value.size >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-        return true
+// Map a rune to its hex digit value, or None when it is not [0-9a-fA-F].
+private func hexRuneValue(c: Rune): ?UInt32 {
+    let u = UInt32(c)
+    if (u >= 48 && u <= 57) {
+        return u - 48
     }
-    return !(value.contains("*/") || value.contains("/*"))
+    if (u >= 97 && u <= 102) {
+        return u - 87
+    }
+    if (u >= 65 && u <= 70) {
+        return u - 55
+    }
+    None
+}
+
+// Read exactly `count` hex digits starting at `start`; returns the value and the index of the last digit.
+private func readFixedHex(runes: Array<Rune>, start: Int64, count: Int64): ?(UInt32, Int64) {
+    if (start + count > runes.size) {
+        return None
+    }
+    var value: UInt32 = 0
+    for (k in start..start + count) {
+        let h = hexRuneValue(runes[k])
+        if (let Some(d) <- h) {
+            value = value * 16 + d
+        } else {
+            return None
+        }
+    }
+    Some((value, start + count - 1))
+}
+
+// Reject codepoints the compiler lexer refuses (Lexer.cpp IsLegalUnicode): surrogates and anything above
+// U+10FFFF.
+private func isLegalUnicodeScalar(u: UInt32): Bool {
+    u <= 0xD7FF || (u >= 0xE000 && u <= 0x10FFFF)
+}
+
+// Parse one complete quoted literal from raw @default comment text. Honors the compiler escape set
+// (\" \' \\ \$ \n \r \t \b \f \v \0 and \u{...} with 1-8 hex digits, per Lexer.cpp IsLegalEscape and
+// ProcessUnicodeEscape) plus the TS-style \xHH and \uHHHH forms with surrogate pairing; a lone surrogate
+// is rejected. Returns the decoded content, or None when the text is not exactly one complete literal
+// (unterminated, unsupported escape, or trailing tokens after the closing quote).
+private func parseQuotedDefault(runes: Array<Rune>, quoteChar: String): ?String {
+    let content = StringBuilder()
+    var i = 1 // skip the opening quote
+    var closed = false
+    while (i < runes.size && !closed) {
+        let cs = runes[i].toString()
+        if (cs == quoteChar) {
+            if (!onlyBlanksFollow(runes, i)) {
+                return None
+            }
+            closed = true
+        } else if (cs == "\\") {
+            let decoded = decodeDefaultEscape(runes, i + 1)
+            if (let Some((text, last)) <- decoded) {
+                content.append(text)
+                i = last
+            } else {
+                return None
+            }
+        } else {
+            content.append(cs)
+        }
+        i += 1
+    }
+    if (!closed) {
+        return None // unterminated literal
+    }
+    content.toString()
+}
+
+// Check only blanks follow the closing quote at `i` up to the end of the @default value.
+private func onlyBlanksFollow(runes: Array<Rune>, i: Int64): Bool {
+    for (j in i + 1..runes.size) {
+        if (runes[j].toString() != " " && runes[j].toString() != "\t") {
+            return false
+        }
+    }
+    true
+}
+
+// Decode the escape sequence whose escape character sits at `i` (just after the backslash). Returns the
+// decoded text and the index of the last consumed rune, or None for an unsupported escape.
+private func decodeDefaultEscape(runes: Array<Rune>, i: Int64): ?(String, Int64) {
+    if (i >= runes.size) {
+        return None // trailing backslash
+    }
+    let e = runes[i].toString()
+    if (e == "\"" || e == "'" || e == "\\" || e == "$") {
+        return Some((e, i))
+    }
+    if (e == "n") {
+        return Some(("\n", i))
+    }
+    if (e == "r") {
+        return Some(("\r", i))
+    }
+    if (e == "t") {
+        return Some(("\t", i))
+    }
+    if (e == "b") {
+        return Some(("\b", i))
+    }
+    if (e == "f") {
+        return Some(("\f", i))
+    }
+    if (e == "v") {
+        return Some(("\v", i))
+    }
+    if (e == "0") {
+        return Some(("\u{0}", i))
+    }
+    if (e == "x") {
+        // TS-style \xHH: exactly two hex digits
+        let h = readFixedHex(runes, i + 1, 2)
+        if (let Some((v, last)) <- h) {
+            return Some((Rune(v).toString(), last))
+        }
+        return None
+    }
+    if (e == "u") {
+        return decodeUnicodeEscape(runes, i)
+    }
+    None
+}
+
+// Decode \u escapes: the Cangjie \u{...} form (1-8 hex digits, Lexer.cpp ProcessUnicodeEscape) or the
+// TS-style \uHHHH form with surrogate pairing.
+private func decodeUnicodeEscape(runes: Array<Rune>, i: Int64): ?(String, Int64) {
+    if (i + 1 < runes.size && runes[i + 1].toString() == "{") {
+        return decodeBracedUnicode(runes, i + 2)
+    }
+    return decodeTsUnicode(runes, i)
+}
+
+// Decode \u{...} with 1-8 hex digits; rejects non-scalars (surrogates, > U+10FFFF).
+private func decodeBracedUnicode(runes: Array<Rune>, start: Int64): ?(String, Int64) {
+    var j = start
+    var value: UInt32 = 0
+    var digits = 0
+    while (j < runes.size && digits < 8) {
+        let h = hexRuneValue(runes[j])
+        if (let Some(d) <- h) {
+            value = value * 16 + d
+            digits += 1
+            j += 1
+        } else {
+            break
+        }
+    }
+    if (digits == 0 || j >= runes.size || runes[j].toString() != "}") {
+        return None
+    }
+    if (!isLegalUnicodeScalar(value)) {
+        return None
+    }
+    Some((Rune(value).toString(), j))
+}
+
+// Decode the TS-style \uHHHH form: exactly four hex digits; a high surrogate must be followed immediately
+// by \uHHHH forming a low surrogate, and a lone low surrogate is rejected.
+private func decodeTsUnicode(runes: Array<Rune>, i: Int64): ?(String, Int64) {
+    let h = readFixedHex(runes, i + 1, 4)
+    if (let Some((v, last)) <- h) {
+        if (v >= 0xD800 && v <= 0xDBFF) {
+            // high surrogate: an immediately following \uHHHH low surrogate is required
+            if (last + 2 >= runes.size || !(runes[last + 1].toString() == "\\") ||
+                !(runes[last + 2].toString() == "u")) {
+                return None
+            }
+            let low = readFixedHex(runes, last + 3, 4)
+            if (let Some((lv, llast)) <- low) {
+                if (lv < 0xDC00 || lv > 0xDFFF) {
+                    return None
+                }
+                let combined = 0x10000 + ((v - 0xD800) << 10) + (lv - 0xDC00)
+                return Some((Rune(combined).toString(), llast))
+            }
+            return None
+        } else if (v >= 0xDC00 && v <= 0xDFFF) {
+            return None // lone low surrogate
+        } else {
+            return Some((Rune(v).toString(), last))
+        }
+    }
+    None
+}
+
+// Number literals accepted by the Cangjie lexer (Lexer.cpp ScanNumber, verified against cjc 1.2.0): integers in
+// hex/octal/binary/decimal form with '_' grouping and an optional lowercase i/u width suffix, decimal floats
+// (leading dot allowed, e/E exponent with optional '-' sign, f16/f32/f64 suffix only with a fraction or an
+// exponent), and hex floats which require a p/P exponent and take no suffix.
+private let NUMBER_LITERAL_REGEX: Regex = Regex("^-?(" +
+    "0[xX]([0-9a-fA-F][0-9a-fA-F_]*(\\.[0-9a-fA-F][0-9a-fA-F_]*)?|\\.[0-9a-fA-F][0-9a-fA-F_]*)[pP][-]?[0-9][0-9_]*" +
+    "|0[xX][0-9a-fA-F][0-9a-fA-F_]*(i(8|16|32|64)|u(8|16|32|64))?" +
+    "|0[oO][0-7][0-7_]*(i(8|16|32|64)|u(8|16|32|64))?" +
+    "|0[bB][01][01_]*(i(8|16|32|64)|u(8|16|32|64))?" +
+    "|(0[_]*|[1-9][0-9_]*)?\\.[0-9][0-9_]*([eE][-]?[0-9][0-9_]*)?(f(16|32|64))?" +
+    "|(0[_]*|[1-9][0-9_]*)[eE][-]?[0-9][0-9_]*(f(16|32|64))?" +
+    "|(0[_]*|[1-9][0-9_]*)(i(8|16|32|64)|u(8|16|32|64))?)" +
+    "$")
+
+// Drop a '+' directly following the exponent marker when a decimal digit follows: decimal e/E and, in hex
+// form, p/P (Lexer.cpp ProcessNumberExponentPart accepts no '+' sign). Other '+' positions stay untouched so
+// '1e++2', '1e+-2', '1e+_2', '1e+' and '0x1e+2' all remain invalid.
+private func dropExponentPlus(bytes: Array<UInt8>): Array<UInt8> {
+    let out = ArrayList<UInt8>()
+    var k = 0
+    while (k < bytes.size) {
+        let plusFollowedByDigit = k + 1 < bytes.size && bytes[k + 1] >= 48 && bytes[k + 1] <= 57
+        if (k >= 1 && plusFollowedByDigit && bytes[k] == 43) {
+            let prev = bytes[k - 1]
+            let prevIsExponent = if (bytes.size >= 2 && bytes[0] == 48 && (bytes[1] == 120 || bytes[1] == 88)) {
+                prev == 112 || prev == 80 // p / P
+            } else {
+                prev == 101 || prev == 69 // e / E
+            }
+            if (prevIsExponent) {
+                k += 1
+                continue
+            }
+        }
+        out.add(bytes[k])
+        k += 1
+    }
+    out.toArray()
+}
+
+// Strip decimal leading zeros from the integer part when the spelling is non-canonical: everything before the
+// first nonzero digit is removed ('001'->'1', '0_1'->'1', '00_10'->'10'), an all-zero integer part collapses
+// to a single '0' ('00.5'->'0.5', '00e2'->'0e2'). Hex/octal/binary and leading-dot forms are left untouched.
+// Returns None when stripping would re-spell the text as a radix-prefixed literal ('00o17'->'0o17',
+// '0_0x10'->'0x10'): the approved normalization covers decimal forms only.
+private func stripDecimalLeadingZeros(bytes: Array<UInt8>): ?Array<UInt8> {
+    if (bytes.size >= 2 && bytes[0] == 48 && (bytes[1] == 120 || bytes[1] == 88 ||
+        bytes[1] == 111 || bytes[1] == 79 || bytes[1] == 98 || bytes[1] == 66)) {
+        return bytes // 0x / 0o / 0b prefixes keep their form
+    }
+    if (bytes[0] == 46) {
+        return bytes // leading-dot forms such as '.5' are untouched
+    }
+    var intEnd = 0
+    while (intEnd < bytes.size && ((bytes[intEnd] >= 48 && bytes[intEnd] <= 57) || bytes[intEnd] == 95)) {
+        intEnd += 1
+    }
+    if (intEnd < bytes.size && (bytes[intEnd] == 120 || bytes[intEnd] == 88 || bytes[intEnd] == 111 ||
+        bytes[intEnd] == 79 || bytes[intEnd] == 98 || bytes[intEnd] == 66)) {
+        return None // a radix prefix after the integer part is not decimal garbage to repair
+    }
+    var firstNonZero = -1
+    for (k in 0..intEnd) {
+        if (bytes[k] >= 49 && bytes[k] <= 57) {
+            firstNonZero = k
+            break
+        }
+    }
+    let out = ArrayList<UInt8>()
+    if (firstNonZero == -1) {
+        out.add(48) // an all-zero integer part collapses to a single '0'
+    } else {
+        for (k in firstNonZero..intEnd) {
+            out.add(bytes[k])
+        }
+    }
+    for (k in intEnd..bytes.size) {
+        out.add(bytes[k])
+    }
+    Some(out.toArray())
+}
+
+// Try to repair non-canonical but recognizable numeric spellings so they satisfy NUMBER_LITERAL_REGEX:
+// exponent '+' removal and decimal leading-zero stripping. Returns None when the value is not numeric at all
+// or still does not match the canonical grammar after normalization.
+private func normalizeNumericLiteral(v: String): ?String {
+    if (v.isEmpty()) {
+        return None
+    }
+    var bytes = v.toArray()
+    var negBytes: Array<UInt8> = []
+    if (bytes[0] == 45) { // leading '-' is kept verbatim; '+' is never accepted
+        negBytes = bytes[0..1]
+        bytes = bytes[1..]
+    }
+    if (bytes.isEmpty() || bytes[0] < 48 || bytes[0] > 57) {
+        return None // only digit-leading text can be a number ('.' forms are canonical or rejected as-is)
+    }
+    let stripped = stripDecimalLeadingZeros(dropExponentPlus(bytes))
+    if (let Some(fixed) <- stripped) {
+        bytes = fixed
+    } else {
+        return None
+    }
+    let out = ArrayList<UInt8>()
+    for (b in negBytes) {
+        out.add(b)
+    }
+    for (b in bytes) {
+        out.add(b)
+    }
+    let candidate = String.fromUtf8(out.toArray())
+    if (!NUMBER_LITERAL_REGEX.matches(candidate)) {
+        return None
+    }
+    candidate
+}
+
+// Check whether the 8 bytes starting at `i` spell '@default'.
+private func isDefaultTagStart(bytes: Array<UInt8>, i: Int64): Bool {
+    bytes[i] == 64 && bytes[i + 1] == 100 && bytes[i + 2] == 101 && bytes[i + 3] == 102 &&
+        bytes[i + 4] == 97 && bytes[i + 5] == 117 && bytes[i + 6] == 108 && bytes[i + 7] == 116
+}
+
+// Byte predicates for the comment scan: blank (space/tab), line break (LF/CR).
+private func isBlankByte(b: UInt8): Bool {
+    b == 32 || b == 9
+}
+
+private func isBreakByte(b: UInt8): Bool {
+    b == 10 || b == 13
+}
+
+// Scan state while locating an '@default' tag in raw comment text.
+private struct DefaultTagScan {
+    var after = -1        // byte index just after a standalone '@default' tag, -1 when none found
+    var inBlock = false   // the tag sits inside a block comment: a trailing '*/' on the value line is content
+    var inLine = false    // the scan is inside a line comment: '/*' must not open there
+}
+
+// Locate the first standalone '@default' tag (the tag must be followed by whitespace or the end of its line,
+// so prefixed spellings like '@defaultValue' never match) and record whether it sits inside a block comment.
+private func locateDefaultTag(bytes: Array<UInt8>): DefaultTagScan {
+    let size = bytes.size
+    var st = DefaultTagScan()
+    var i = 0
+    while (i < size && st.after < 0) {
+        if (i + 8 <= size && isDefaultTagStart(bytes, i)) {
+            let after = i + 8
+            if (after < size && !isBlankByte(bytes[after]) && !isBreakByte(bytes[after])) {
+                i += 1 // not a standalone tag, keep scanning
+                continue
+            }
+            st.after = after
+            continue
+        }
+        if (i + 1 < size && bytes[i] == 47) { // '/'
+            if (bytes[i + 1] == 42 && !st.inLine) { // '/*' opens a block comment
+                st.inBlock = true
+                i += 2
+                continue
+            }
+            if (bytes[i + 1] == 47 && !st.inBlock && !st.inLine) { // '//' opens a line comment
+                st.inLine = true
+                i += 2
+                continue
+            }
+        }
+        if (st.inBlock && i + 1 < size && bytes[i] == 42 && bytes[i + 1] == 47) { // '*/' closes a block comment
+            st.inBlock = false
+            i += 2
+            continue
+        }
+        if (isBreakByte(bytes[i])) {
+            st.inLine = false
+        }
+        i += 1
+    }
+    st
+}
+
+// Check the raw leading-comment text for the first standalone '@default' tag and return the raw value text
+// that follows it on the same line: the bytes from the first non-blank after the tag to the end of the line;
+// inside a block comment a trailing '*/' is stripped first. Returns None when no tag with a value exists
+// (a bare tag yields no default, no warning).
+private func extractDefaultValueText(comment: String): ?String {
+    let bytes = comment.toArray()
+    let st = locateDefaultTag(bytes)
+    if (st.after < 0) {
+        return None
+    }
+    let size = bytes.size
+    var v = st.after
+    while (v < size && isBlankByte(bytes[v])) {
+        v += 1
+    }
+    var lineEnd = v
+    while (lineEnd < size && !isBreakByte(bytes[lineEnd])) {
+        lineEnd += 1
+    }
+    var value = bytes[v..lineEnd]
+    if (st.inBlock) {
+        while (value.size > 0 && isBlankByte(value[value.size - 1])) {
+            value = value[..value.size - 1]
+        }
+        if (value.size >= 2 && value[value.size - 2] == 42 && value[value.size - 1] == 47) {
+            value = value[..value.size - 2] // strip the block-comment end marker '*/'
+        }
+    }
+    while (value.size > 0 && isBlankByte(value[value.size - 1])) {
+        value = value[..value.size - 1]
+    }
+    if (value.isEmpty()) {
+        return None // tag without a value: no default, no warning
+    }
+    String.fromUtf8(value)
+}
+
+// Normalize an @default tag value into a literal that is safe to embed into generated code: booleans, a numeric
+// literal accepted by NUMBER_LITERAL_REGEX (non-canonical numeric spellings are normalized first), or a quoted
+// string parsed as one complete literal and re-escaped. Anything else (expressions, bare identifiers, null,
+// trailing tokens) is rejected to prevent code injection through the default-value splice sites. Returns the
+// normalized Cangjie literal, or None when the value is unsafe.
+public func safeDefaultValueLiteral(value: String): ?String {
+    let v = value.trimStart(" \t").trimEnd(" \t")
+    if (v == "true" || v == "false") {
+        return v
+    }
+    if (NUMBER_LITERAL_REGEX.matches(v)) {
+        return v
+    }
+    if (let Some(n) <- normalizeNumericLiteral(v)) {
+        return n
+    }
+    let runes = v.toRuneArray()
+    if (runes.size >= 2 && (runes[0].toString() == "\"" || runes[0].toString() == "'")) {
+        if (let Some(content) <- parseQuotedDefault(runes, runes[0].toString())) {
+            return toCangjieStringLiteral(content)
+        }
+        return None
+    }
+    return None
 }
 
 //记录一个namespace的内容
@@ -140,7 +563,7 @@ public class Transform {
         if (Regex("\\b${JsBigInt}\\b").find(fileContent).isSome()) {
             useBigInt = true
         }
-        if (Regex("\\bUIContext\\b").find(fileContent).isSome() || 
+        if (Regex("\\bUIContext\\b").find(fileContent).isSome() ||
             Regex("\\bcommon.Context\\b").find(fileContent).isSome() ||
             Regex("\\bContext\\b").find(fileContent).isSome()) {
             useContext = true
@@ -242,7 +665,7 @@ public class MethodType <: Serializable<MethodType> & Equatable < MethodType > {
     public var parameters: ArrayList<TsParameter> = ArrayList<TsParameter>()
     public var isConstructor: Bool = false
     public var returns: String = ""
-    public var returnTypeNode: TsType = TsVoid  
+    public var returnTypeNode: TsType = TsVoid
     public var comment: String = ""
     public var typeParameters: ArrayList<TypeParameter> = ArrayList<TypeParameter>()
 
@@ -317,7 +740,7 @@ public class MethodType <: Serializable<MethodType> & Equatable < MethodType > {
         }
         return true
     }
-    
+
     public override operator func !=(that: MethodType): Bool {
         !(this == that)
     }
@@ -438,7 +861,7 @@ public class TypeType <: Serializable<TypeType> {
         var typeName: String = String.deserialize(dms2.get("name"))
         let tsType: TsType = TsType.fromSExp(String.deserialize(dms2.get("typeNode")))
         match (tsType) {
-            case TsFunction(_, _, arrayTsGeneric)=> 
+            case TsFunction(_, _, arrayTsGeneric)=>
                 if (arrayTsGeneric.size != 0) {
                     typeName = typeName + "< "
                     for (i in 0..arrayTsGeneric.size) {
@@ -533,20 +956,17 @@ public class Property <: Serializable<Property> & Comparable<Property> {
         result.modifiers = ArrayList<String>.deserialize(dms2.get("modifier"))
         result.comment = String.deserialize(dms2.get("comment"))
         result.isOptional = Bool.deserialize(dms2.get("isOptional"))
-        if (result.comment.contains("@default")) {
-            let idx = result.comment.indexOf("@default")
-            if (let Some(i) <- idx) {
-                let tmp = result.comment[i..].split("\n")[0]
-                let value = tmp.split(" ", 2)[1].replace("\r", "").replace("\n", "")
-                // 防 注入：含块注释定界符的不安全值拒绝透传，降级为无默认值
-                if (isSafeDefaultValue(value)) {
-                    result.defValue = value
-                } else {
-                    println("WARNING: @default value \"${value}\" of property \"${result.propKey}\" contains comment delimiters, ignored")
-                }
+        // The first standalone '@default' tag provides the candidate value; it must survive the literal
+        // whitelist before it can reach generated code as a default.
+        if (let Some(value) <- extractDefaultValueText(result.comment)) {
+            match (safeDefaultValueLiteral(value)) {
+                case Some(literal) => result.defValue = literal
+                case None =>
+                    println("WARNING: @default value \"${value}\" of property \"${result.propKey}\" ignored")
             }
         }
-        result.cjKey = checkCangjieKeyword(result.propKey)
+        // propKey is raw d.ts text; cjKey must stay a legal Cangjie identifier.
+        result.cjKey = checkCangjieKeyword(toCJIdentifier(result.propKey))
         result.typeNode = TsType.fromSExp(String.deserialize(dms2.get("typeNode")))
         result.cjType = result.typeNode.toCJType()
         return result
@@ -859,17 +1279,17 @@ public class UnionType {
         }
 
         ret.append(quote(}) + nl + quote(}) + nl)
-        
+
         ret.append(quote(public static func fromJSValue(context: JSContext, input: JSValue): $(nameToken)$(typeParameters) {) + nl)
         for (t in typeList) {
             if (let Some(c) <- nativeTypeMap.get(t.toString())) {
-                ret.append(Token(TokenKind.IDENTIFIER, c[3]))       
+                ret.append(Token(TokenKind.IDENTIFIER, c[3]))
             }
         }
         ret.append(nl)
         ret.append(quote(throw Exception("unsupport type!")))
         ret.append(nl)
-        
+
         ret.append(quote(}) + nl)
         ret.append(quote(}) + nl)
 

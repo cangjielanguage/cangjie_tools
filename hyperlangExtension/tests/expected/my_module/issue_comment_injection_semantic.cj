@@ -193,7 +193,7 @@ public open class IDefaultInjection {
 }
 
 // S8: default 标签未加引号载荷（值含 */ 无法成为合法表达式，且会在注释包裹
-//     路径中提前闭合块注释构成注入；isSafeDefaultValue 拒绝透传并打印警告，
+//     closes the wrapping block comment early into an injection; safeDefaultValueLiteral rejects it with a warning,
 //     属性降级为 Option<T> 无默认值形态，锁定拒绝降级行为；
 //     未加引号的合法字面量（浮点/布尔）不受过滤误杀，正常透传）
 /*interface ExportKeyword IDefaultInjectionUnsafe {
@@ -279,9 +279,10 @@ public open class IDeprecatedInjection {
 // 覆盖路径：
 //   - util.cj checkAPIAndCommentOut → addComment 重包裹（整体转义）
 //   - common.cj @default 提取 → Property.defValue 透传（Token(IDENTIFIER) 直接插入）
-//   - common.cj isSafeDefaultValue → 未加引号且含注释定界符的值被拒绝，降级为无默认值
+//   - common.cj safeDefaultValueLiteral -> unsafe literals (comment delimiters or expressions)
+//     are rejected, downgraded to no default
 //   - trans_enum.cj 字符串枚举值 → quote() 自动加引号（载荷位于字符串字面量内）
-// 注意：@default 未加引号的 *\/ 载荷曾经是代码注入漏洞，现已修复（isSafeDefaultValue
+// Note: unquoted *\/ @default payloads were once a code injection hole, now fixed (safeDefaultValueLiteral
 //       过滤 + 警告拒绝），S8 锁定拒绝降级行为，S4 锁定带引号值的透传行为
 // S1: systemapi 标签 + 行注释载荷 + 字面量参数（整体被注释掉，重包裹转义）
 // @systemapi
