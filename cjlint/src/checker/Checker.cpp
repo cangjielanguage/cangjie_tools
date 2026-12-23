@@ -87,6 +87,9 @@ const std::string CJLINT_RULE_LIST = "/config/cjlint_rule_list.json";
 static const std::vector<std::string> g_fileExtension{
     ".cjo", ".bc", ".cachedast", ".iast", LIB_EXTENSION, ".o", ".bchir", ".cbc", ".pdba"};
 static const std::map<std::string, std::string> ruleConfig = {{"G.OTH.01", "/config/dataflow_rule_G_OTH_01.json"},
+    {"G.CHK.03", "/config/dataflow_rule_G_CHK_03.json"},
+    {"G.OTH.03", "/config/structural_rule_G_OTH_03.json"},
+    {"P.03", "/config/structural_rule_P_03.json"},
     {"G.CHK.02", "/config/structural_rule_G_CHK_02.json"}, {"G.CHK.04", "/config/structural_rule_G_CHK_04.json"},
     {"G.ERR.02", "/config/structural_rule_G_ERR_02.json"}, {"G.OTH.02", "/config/structural_rule_G_OTH_02.json"},
     {"G.OTH.04", "/config/structural_rule_G_OTH_04.json"}, {"G.SEC.01", "/config/structural_rule_G_SEC_01.json"},
