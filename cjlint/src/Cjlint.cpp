@@ -196,6 +196,16 @@ static void AnalyseComments(
     }
 }
 
+static bool LoadExcludeLists(ConfigContext& configContext, CodeCheckDiagnosticEngine& diagEngine)
+{
+    Json jsonInfo;
+    if (CommonFunc::ReadJsonFileToJsonInfo(JSONPATH, configContext, jsonInfo) != OK) {
+        return false;
+    }
+    diagEngine.SetJsonInfo(jsonInfo);
+    return true;
+}
+
 static int CheckCode()
 {
     ConfigContext& configContext = ConfigContext::GetInstance();
@@ -205,9 +215,9 @@ static int CheckCode()
     SourceManager sm;
     CodeCheckDiagnosticEngine diagEngine;
     diagEngine.SetSourceManager(&sm);
-    Json jsonInfo;
-    (void)CommonFunc::ReadJsonFileToJsonInfo(JSONPATH, configContext, jsonInfo);
-    diagEngine.SetJsonInfo(jsonInfo);
+    if (!LoadExcludeLists(configContext, diagEngine)) {
+        return JSON_READ_ERR;
+    }
     std::vector<std::string> cjPaths;
     for (const auto& srcFileDir : srcFileDirs) {
         std::vector<std::string> cjPathsTemp;
