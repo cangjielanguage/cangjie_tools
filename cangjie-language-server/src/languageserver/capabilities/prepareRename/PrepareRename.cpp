@@ -17,20 +17,23 @@ Range PrepareRename::PrepareImpl(const ArkAST &ast, Cangjie::Position pos, Messa
     logger.LogMessage(MessageType::MSG_LOG, "PrepareRename::PrepareImpl in.");
     Range range = {.start = {0, -1, -1}, .end = {0, -1, -1}};
 
+    if (!ast.file || ast.tokens.empty() || !ast.packageInstance || !ast.packageInstance->ctx) {
+        return range;
+    }
     // adjust position from IDE to AST
     pos = PosFromIDE2Char(pos);
     PositionIDEToUTF8(ast.tokens, pos, *ast.file);
 
     // check current token is the kind required in function CheckTokenKind(TokenKind)
     int index = ast.GetCurTokenByPos(pos, 0, static_cast<int>(ast.tokens.size()) - 1, true);
-    if (index == -1 || !ast.packageInstance) {
+    if (index < 0 || static_cast<size_t>(index) >= ast.tokens.size()) {
         return range;
     }
     std::string query = "_ = (" + std::to_string(pos.fileID) + ", "
                         + std::to_string(pos.line) + ", " + std::to_string(pos.column) + ")";
 
     auto syms = SearchContext(ast.packageInstance->ctx, query);
-    if (syms.empty()) {
+    if (syms.empty() || !syms.front()) {
         logger.LogMessage(MessageType::MSG_LOG, "the result of search is empty.");
         return range;
     }

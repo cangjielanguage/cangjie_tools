@@ -86,7 +86,9 @@ void FindOverrideMethodsImpl::AddPropItemsToResult(const Ptr<Decl> decl, const P
                                                    const std::vector<Ptr<ClassLikeDecl>>& canSuperCall)
 {
     for (auto prop: overridableProps) {
+        if (!prop || !owner) { continue; }
         auto propDetail = ResolvePropDetail(prop);
+        if (!propDetail.type) { continue; }
         if (auto inheritableDecl = DynamicCast<InheritableDecl>(decl)) {
             if (genericReplaceMap.find(inheritableDecl) != genericReplaceMap.end()) {
                 const auto& replace = genericReplaceMap.at(inheritableDecl);

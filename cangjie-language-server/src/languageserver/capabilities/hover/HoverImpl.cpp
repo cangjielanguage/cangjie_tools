@@ -19,7 +19,7 @@ using namespace Cangjie;
 using namespace Cangjie::AST;
 using namespace CONSTANTS;
 
-std::string HoverImpl::curFilePath = "";
+thread_local std::string HoverImpl::curFilePath = "";
 
 static void CollectCommentText(const CommentGroups &commentGroups, std::vector<std::string> &comments)
 {
@@ -544,6 +544,7 @@ int HoverImpl::FindHover(const ArkAST &ast, Hover &result, Cangjie::Position pos
     Logger &logger = Logger::Instance();
     logger.LogMessage(MessageType::MSG_LOG, "HoverImpl::FindHover in.");
 
+    if (!ast.file || ast.tokens.empty()) { return -1; }
     // update pos fileID
     pos.fileID = ast.fileID;
 
@@ -554,7 +555,7 @@ int HoverImpl::FindHover(const ArkAST &ast, Hover &result, Cangjie::Position pos
     // get curFilePath
     curFilePath = ast.file ? ast.file->filePath : "";
     int index = ast.GetCurTokenByPos(pos, 0, static_cast<int>(ast.tokens.size()) - 1);
-    bool incorrectIndex = !ast.packageInstance || index < 0 ||
+    bool incorrectIndex = !ast.packageInstance || index < 0 || static_cast<size_t>(index) >= ast.tokens.size() ||
                         ast.tokens[static_cast<size_t>(index)].kind == TokenKind::MAIN;
     if (incorrectIndex) {
         logger.LogMessage(MessageType::MSG_INFO, "this token does not need to hover.");

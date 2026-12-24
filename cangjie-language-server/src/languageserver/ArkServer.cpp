@@ -918,7 +918,7 @@ void ArkServer::PrepareRename(const std::string &file,
 {
     auto action = [file, params, reply = std::move(reply), this](const InputsAndAST &inputAST) {
         Cangjie::Position pos = AlterPosition(file, params);
-        if (pos == INVALID_POSITION) {
+        if (!inputAST.ast || pos == INVALID_POSITION) {
             ValueOrError value(ValueOrErrorCheck::VALUE, nullptr);
             reply(value);
             return;
@@ -949,7 +949,8 @@ void ArkServer::Rename(const std::string &file, const RenameParams &params,
 {
     auto action = [this, file, params, reply = std::move(reply)](const InputsAndAST &inputAST) mutable {
         auto fileId = CompilerCangjieProject::GetInstance()->GetFileID(file);
-        if (!fileId) {
+        if (!inputAST.ast || !fileId || *fileId == 0) {
+            reply(ValueOrError(ValueOrErrorCheck::VALUE, nullptr));
             return;
         }
         const Cangjie::Position pos = {

@@ -102,14 +102,15 @@ std::string GetSuperFuncCall(const Ptr<InheritableDecl>& owner, FuncDecl* funcDe
     bool paramFirst = true;
     std::string paramsText;
     for (auto& paramList: funcDecl->funcBody->paramLists) {
+        if (!paramList) { continue; }
         for (auto& param: paramList->params) {
+            if (!param) { continue; }
             std::string paramName = param->identifier.GetRawText();
             if (keyMap.find(paramName) != keyMap.end()) {
                 paramName = "`" + paramName + "`";
             }
-            if (param == nullptr ||
-                (param->TestAttr(Cangjie::AST::Attribute::COMPILER_ADD) &&
-                 paramName == "macroCallPtr")) { continue; }
+            if (param->TestAttr(Cangjie::AST::Attribute::COMPILER_ADD) &&
+                 paramName == "macroCallPtr") { continue; }
             if (paramName.empty()) {
                 continue;
             }

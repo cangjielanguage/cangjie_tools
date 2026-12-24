@@ -29,7 +29,7 @@ public:
     static int GetHoverMessage(Ptr<Cangjie::AST::Decl>, Hover &, const ArkAST &ast);
 
 private:
-    static std::string curFilePath;
+    static thread_local std::string curFilePath;
 
     static Decl *GetRealDecl(const std::vector<Ptr<Decl>> &decls);
 
