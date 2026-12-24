@@ -81,9 +81,9 @@ public:
 
     static bool IsImportHasOrg(const ArkAST &input, Cangjie::Position pos);
 
-    static Token curToken;
+    static thread_local Token curToken;
 
-    static bool needImport;
+    static thread_local bool needImport;
 
     static std::unordered_set<std::string> externalImportSym;
 

@@ -21,8 +21,8 @@
 namespace ark {
 class TypeHierarchyImpl {
 public:
-    static std::string curFilePath;
-    static Position curPos;
+    static thread_local std::string curFilePath;
+    static thread_local Position curPos;
 
     static void FindTypeHierarchyImpl(const ArkAST &ast, TypeHierarchyItem &result, Cangjie::Position pos);
 
