@@ -217,8 +217,8 @@ void CompilerCangjieProject::ClearCacheForDelete(const std::string &fullPkgName,
             }
         }
         // delete CIMap[pkgName]
-        if (pLRUCache->HasCache(fullPkgName)) {
-            for (auto &iter : pLRUCache->Get(fullPkgName)->upstreamPkgs) {
+        if (auto ci = pLRUCache->Get(fullPkgName)) {
+            for (auto &iter : ci->upstreamPkgs) {
                 LSPCompilerInstance::dependentPackageMap[iter].downstreamPkgs.erase(fullPkgName);
             }
         }
@@ -227,8 +227,8 @@ void CompilerCangjieProject::ClearCacheForDelete(const std::string &fullPkgName,
     } else {
         this->pkgInfoMapNotInSrc.erase(dirPath);
         // delete CIMapNotInSrc[pkgName]
-        if (pLRUCache->HasCache(dirPath)) {
-            for (auto &iter : pLRUCache->Get(dirPath)->upstreamPkgs) {
+        if (auto ci = pLRUCache->Get(dirPath)) {
+            for (auto &iter : ci->upstreamPkgs) {
                 LSPCompilerInstance::dependentPackageMap[iter].downstreamPkgs.erase(dirPath);
             }
         }
@@ -247,7 +247,7 @@ void CompilerCangjieProject::IncrementForFileDelete(const std::string &fileName)
     std::string notInSrcCacheKey = GetNotInSrcCacheKey(absName);
     std::string fullPkgName = GetFullPkgName(absName);
 
-    Ptr<Package> package;
+    LRUCache::Instance retained;
     bool isInModule = GetCangjieFileKind(absName).first != CangjieFileKind::IN_PROJECT_NOT_IN_SOURCE;
     if ((isInModule && pkgInfoMap.find(fullPkgName) == pkgInfoMap.end()) ||
         (!isInModule && pkgInfoMapNotInSrc.find(notInSrcCacheKey) == pkgInfoMapNotInSrc.end())) {
@@ -257,21 +257,16 @@ void CompilerCangjieProject::IncrementForFileDelete(const std::string &fileName)
         pkgInfoMap[fullPkgName]->bufferCache.erase(absName);
         IncrementCompile(absName, "", true);
         fullPkgName = GetFullPkgName(absName);
-        if (!pLRUCache->HasCache(fullPkgName)) {
-            return;
-        }
-        package = pLRUCache->Get(fullPkgName)->GetSourcePackages()[0];
+        retained = pLRUCache->Get(fullPkgName);
     } else {
         pkgInfoMapNotInSrc[notInSrcCacheKey]->bufferCache.erase(absName);
         IncrementCompileForFileNotInSrc(absName, "", true);
-        if (!pLRUCache->HasCache(notInSrcCacheKey)) {
-            return;
-        }
-        package = pLRUCache->Get(notInSrcCacheKey)->GetSourcePackages()[0];
+        retained = pLRUCache->Get(notInSrcCacheKey);
     }
-    if (package == nullptr) {
-        return;
-    }
+    if (!retained) { return; }
+    const auto packages = retained->GetSourcePackages();
+    if (packages.empty() || !packages.front()) { return; }
+    auto package = packages.front();
     {
         std::unique_lock<std::recursive_mutex> lock(fileCacheMtx);
         fileCache.erase(fileName);
@@ -307,7 +302,7 @@ void CompilerCangjieProject::RefreshParentPackageAfterDelete(const std::string &
     if (!pLRUCache->HasCache(parentPkgName) || cjoManager->GetStatus(parentPkgName) != DataStatus::FRESH) {
         return;
     }
-    auto &ci = pLRUCache->Get(parentPkgName);
+    auto ci = pLRUCache->Get(parentPkgName);
     if (!ci || !ci->importManager) {
         return;
     }
@@ -510,7 +505,7 @@ void CompilerCangjieProject::PostCompileProcess(const std::string &fullPkgName, 
                                                 const std::pair<std::vector<std::vector<std::string>>, bool> &cycles,
                                                 bool isDelete)
 {
-    auto ret = InitCache(ci, fullPkgName, true);
+    auto ret = InitCache(ci.get(), fullPkgName, true);
     if (!ret) {
         Trace::Elog("InitCache Failed");
     }
@@ -689,7 +684,7 @@ void CompilerCangjieProject::SubmitTasksToPool(const std::unordered_set<std::str
             }
             this->BuildIndex(ci);
             if (pLRUCache->HasCache(package)) {
-                auto ret = InitCache(ci, package);
+                auto ret = InitCache(ci.get(), package);
                 if (!ret) {
                     Trace::Elog("InitCache Failed");
                 }
@@ -761,7 +756,7 @@ void CompilerCangjieProject::IncrementTempPkgCompile(const std::string &basicStr
     }
     newCI->CompileAfterParse(cjoManager, graph);
     BuildIndex(newCI);
-    InitCache(newCI, fullPkgName);
+    InitCache(newCI.get(), fullPkgName);
     auto evictedKey = pLRUCache->Set(fullPkgName, newCI);
     EraseOtherCache(evictedKey);
 }
@@ -794,7 +789,7 @@ void CompilerCangjieProject::IncrementTempPkgCompileNotInSrc(const std::string &
         }
     }
     BuildIndex(newCI);
-    InitCache(newCI, fullPkgName, false);
+    InitCache(newCI.get(), fullPkgName, false);
     auto evictedKey = pLRUCache->Set(fullPkgName, newCI);
     EraseOtherCache(evictedKey);
 }
@@ -822,7 +817,7 @@ void CompilerCangjieProject::IncrementCompileForFileNotInSrc(const std::string &
     newCI->CompileAfterParse(cjoManager, graph);
     ValidateScriptDependencyImports(newCI, filePath);
     BuildIndex(newCI);
-    InitCache(newCI, cacheKey, false);
+    InitCache(newCI.get(), cacheKey, false);
     auto evictedKey = pLRUCache->Set(cacheKey, newCI);
     EraseOtherCache(evictedKey);
 }
@@ -1400,7 +1395,7 @@ std::pair<CangjieFileKind, std::string> CompilerCangjieProject::GetCangjieFileKi
     return {CangjieFileKind::MISSING, ""};
 }
 
-bool CompilerCangjieProject::InitCache(const std::unique_ptr<LSPCompilerInstance> &lspCI, const std::string &pkgForPath,
+bool CompilerCangjieProject::InitCache(LSPCompilerInstance *lspCI, const std::string &pkgForPath,
                                        bool isInModule)
 {
     for (auto pkg : lspCI->GetSourcePackages()) {
@@ -2025,10 +2020,11 @@ bool CompilerCangjieProject::Compiler(const std::string &moduleUri,
         lsp::CjdIndexer::InitInstance(callback, stdCjdPathOption, ohosCjdPathOption, cjdCachePathOption);
     }
     FullCompilation();
-    ReleaseMemoryAsync();
+    ReleaseCompilationMemory();
     // init fileCache packageInstance
     for (const auto &item : pLRUCache->GetMpKey()) {
-        if (!InitCache(pLRUCache->Get(item), item)) {
+        auto ci = pLRUCache->Get(item);
+        if (!ci || !InitCache(ci.get(), item)) {
             return false;
         }
     }
@@ -2040,25 +2036,23 @@ bool CompilerCangjieProject::Compiler(const std::string &moduleUri,
     return true;
 }
 
-void CompilerCangjieProject::ReleaseMemoryAsync() {
-    auto taskId = GenTaskId("delete_cjd_indexer");
-    auto deleteTask = [this, taskId]() {
-        thrdPool->TaskCompleted(taskId);
-        lsp::CjdIndexer::DeleteInstance();
-        lsp::IndexDatabase::ReleaseMemory();
-        for (auto& pkgCI: CIMap) {
-            pkgCI.second.reset();
-        }
-        for (auto& pkgNotInSrcCI: CIMapNotInSrc) {
-            pkgNotInSrcCI.second.reset();
-        }
+void CompilerCangjieProject::ReleaseCompilationMemory()
+{
+    // FullCompilation has joined the index tasks. Finish teardown before publishing the caches.
+    thrdPool->WaitUntilAllTasksComplete();
+    lsp::CjdIndexer::DeleteInstance();
+    lsp::IndexDatabase::ReleaseMemory();
+    for (auto &pkgCI : CIMap) {
+        pkgCI.second.reset();
+    }
+    for (auto &pkgCI : CIMapNotInSrc) {
+        pkgCI.second.reset();
+    }
 #ifdef __linux__
-        (void) malloc_trim(0);
+    (void) malloc_trim(0);
 #elif __APPLE__
-        (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
+    (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
 #endif
-    };
-    thrdPool->AddTask(taskId, {}, deleteTask);
 }
 
 CompilerCangjieProject *CompilerCangjieProject::GetInstance()
@@ -2078,11 +2072,11 @@ void CompilerCangjieProject::InitInstance(Callbacks *cb, lsp::IndexDatabase *ark
 
 Ptr<Package> CompilerCangjieProject::GetSourcePackagesByPkg(const std::string &fullPkgName)
 {
-    if (!instance->pLRUCache->Get(fullPkgName) ||
-        instance->pLRUCache->Get(fullPkgName)->GetSourcePackages().empty()) {
-        return nullptr;
-    }
-    return instance->pLRUCache->Get(fullPkgName)->GetSourcePackages()[0];
+    auto ci = instance->pLRUCache->Get(fullPkgName);
+    if (!ci) { return nullptr; }
+    const auto packages = ci->GetSourcePackages();
+    if (packages.empty()) { return nullptr; }
+    return packages.front();
 }
 
 std::string CompilerCangjieProject::GetModuleSrcPath(const std::string &modulePath, const std::string &targetPath)
@@ -2528,18 +2522,19 @@ std::optional<unsigned int> CompilerCangjieProject::GetFileID(const std::string 
         GetNotInSrcCacheKey(fileName) };
     for (size_t i = 0; i < cacheKeys.size(); ++i) {
         const auto &cacheKey = cacheKeys[i];
+        auto ci = pLRUCache->Get(cacheKey);
         if (cacheKey.empty() ||
             std::find(cacheKeys.begin(), cacheKeys.begin() + i, cacheKey) != cacheKeys.begin() + i ||
-            !pLRUCache->HasCache(cacheKey) || !pLRUCache->Get(cacheKey)) {
+            !ci) {
             continue;
         }
-        auto fileID = pLRUCache->Get(cacheKey)->GetSourceManager().TryGetFileID(fileName);
+        auto fileID = ci->GetSourceManager().TryGetFileID(fileName);
         if (fileID) {
             return fileID;
         }
         std::string absName = FileStore::NormalizePath(fileName);
         if (absName != fileName) {
-            fileID = pLRUCache->Get(cacheKey)->GetSourceManager().TryGetFileID(absName);
+            fileID = ci->GetSourceManager().TryGetFileID(absName);
             if (fileID) {
                 return fileID;
             }
@@ -2565,15 +2560,16 @@ Callbacks* CompilerCangjieProject::GetCallback()
 bool CompilerCangjieProject::FileHasSemaCache(const std::string &fileName)
 {
     std::string cacheKey = GetCacheKeyForFile(fileName);
-    if (cacheKey.empty() || !pLRUCache->HasCache(cacheKey) || !pLRUCache->Get(cacheKey)) {
+    auto ci = pLRUCache->Get(cacheKey);
+    if (cacheKey.empty() || !ci) {
         return false;
     }
-    auto fileID = pLRUCache->Get(cacheKey)->GetSourceManager().TryGetFileID(fileName);
+    auto fileID = ci->GetSourceManager().TryGetFileID(fileName);
     if (fileID) {
         return true;
     }
     std::string absName = FileStore::NormalizePath(fileName);
-    return absName != fileName && pLRUCache->Get(cacheKey)->GetSourceManager().TryGetFileID(absName).has_value();
+    return absName != fileName && ci->GetSourceManager().TryGetFileID(absName).has_value();
 }
 
 bool CompilerCangjieProject::CheckNeedCompiler(const std::string &fileName)
@@ -2605,12 +2601,13 @@ std::string CompilerCangjieProject::GetPathBySource(const std::string& fileName,
         GetNotInSrcCacheKey(fileName) };
     for (size_t i = 0; i < cacheKeys.size(); ++i) {
         const auto &cacheKey = cacheKeys[i];
+        auto ci = pLRUCache->Get(cacheKey);
         if (cacheKey.empty() ||
             std::find(cacheKeys.begin(), cacheKeys.begin() + i, cacheKey) != cacheKeys.begin() + i ||
-            !pLRUCache->HasCache(cacheKey) || !pLRUCache->Get(cacheKey)) {
+            !ci) {
             continue;
         }
-        std::string path = pLRUCache->Get(cacheKey)->GetSourceManager().GetSource(id).path;
+        std::string path = ci->GetSourceManager().GetSource(id).path;
         GetRealPath(path);
         return path;
     }
@@ -2628,12 +2625,13 @@ std::string CompilerCangjieProject::GetPathBySource(const Node &node, unsigned i
         GetNotInSrcCacheKey(path) };
     for (size_t i = 0; i < cacheKeys.size(); ++i) {
         const auto &cacheKey = cacheKeys[i];
+        auto ci = pLRUCache->Get(cacheKey);
         if (cacheKey.empty() ||
             std::find(cacheKeys.begin(), cacheKeys.begin() + i, cacheKey) != cacheKeys.begin() + i ||
-            !pLRUCache->HasCache(cacheKey) || !pLRUCache->Get(cacheKey)) {
+            !ci) {
             continue;
         }
-        path = pLRUCache->Get(cacheKey)->GetSourceManager().GetSource(id).path;
+        path = ci->GetSourceManager().GetSource(id).path;
         GetRealPath(path);
         return path;
     }

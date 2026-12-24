@@ -7,6 +7,13 @@
 #ifndef LSPSERVER_LRUCACHE_H
 #define LSPSERVER_LRUCACHE_H
 
+#include <list>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
 #include "../../LSPCompilerInstance.h"
 #ifdef __linux__
 #include <malloc.h>
@@ -17,7 +24,7 @@
 
 namespace ark {
 using namespace Cangjie;
-using CacheListIter = std::list<std::pair<std::string, std::unique_ptr<LSPCompilerInstance>>>::iterator;
+using CacheListIter = std::list<std::pair<std::string, std::shared_ptr<LSPCompilerInstance>>>::iterator;
 
 class LRUCache {
 public:
@@ -41,121 +48,84 @@ public:
         return mapKey;
     }
 
+    using Instance = std::shared_ptr<Cangjie::LSPCompilerInstance>;
+
     void EraseCache(const std::string &key)
     {
+        Instance retired;
         std::unique_lock<std::shared_mutex> lock(mtx);
-        if (lruHashMap.find(key) == lruHashMap.end()) { return; }
-        lruHashMap[key]->second.reset(nullptr);
-        (void) lruList.erase(lruHashMap[key]);
-        (void) lruHashMap.erase(key);
-#ifdef __linux__
-        (void) malloc_trim(0);
-#elif __APPLE__
-        (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
-#endif
+        auto it = lruHashMap.find(key);
+        if (it == lruHashMap.end()) { return; }
+        retired = std::move(it->second->second);
+        lruList.erase(it->second);
+        lruHashMap.erase(it);
     }
 
-    std::unique_ptr<Cangjie::LSPCompilerInstance> &Get(const std::string &key)
+    Instance Get(const std::string &key)
     {
-        std::shared_lock<std::shared_mutex> lock(mtx);
-        if (lruHashMap.find(key) == lruHashMap.end()) { return nullLSPCompilerInstance; }
-        auto ret = lruHashMap.find(key);
-        auto it = ret->second;
-        lruList.splice(lruList.begin(), lruList, it);
-        return it->second;
+        std::unique_lock<std::shared_mutex> lock(mtx);
+        auto it = lruHashMap.find(key);
+        if (it == lruHashMap.end()) { return {}; }
+        lruList.splice(lruList.begin(), lruList, it->second);
+        return it->second->second;
     }
 
     std::string Set(const std::string &key, std::unique_ptr<Cangjie::LSPCompilerInstance> &value)
     {
+        return Set(key, Instance(std::move(value)));
+    }
+
+    std::string Set(const std::string &key, Instance value)
+    {
+        if (!value) { return {}; }
+        // Release the last reference after unlocking, even on replacement.
+        Instance retired;
         std::unique_lock<std::shared_mutex> lock(mtx);
-        // update cache
-        std::string deleteKey;
-        auto ret = lruHashMap.find(key);
-        if (ret != lruHashMap.end()) {
-            // Because deleting the compiler instance is time-consuming
-            // we release the pointer here and delete it asynchronously later to avoid the time cost.
-            auto ci = ret->second->second.release();
-            ret->second->second = std::move(value);
-            lruList.splice(lruList.begin(), lruList, ret->second);
-            std::thread deleteCI([ci]() {
-                delete ci;
-            });
-            deleteCI.detach();
-#ifdef __linux__
-            (void) malloc_trim(0);
-#elif __APPLE__
-            (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
-#endif
-            return deleteKey;
+        auto it = lruHashMap.find(key);
+        if (it != lruHashMap.end()) {
+            it->second->second.swap(value);
+            lruList.splice(lruList.begin(), lruList, it->second);
+            return {};
         }
-        // add cache
-        if (lruHashMap.size() >= size) {
-            deleteKey = lruList.back().first;
-            if (lruHashMap.find(deleteKey) != lruHashMap.end()) {
-                // Because deleting the compiler instance is time-consuming
-                // we release the pointer here and delete it asynchronously later to avoid the time cost.
-                auto ci = lruHashMap[deleteKey]->second.release();
-                (void) lruList.erase(lruHashMap[deleteKey]);
-                (void) lruHashMap.erase(deleteKey);
-                std::thread deleteCI([ci]() {
-                    delete ci;
-                });
-                deleteCI.detach();
-            }
+        if (size == 0) { return key; }
+        std::string evicted;
+        if (lruList.size() >= size) {
+            evicted = lruList.back().first;
+            retired = std::move(lruList.back().second);
+            lruHashMap.erase(evicted);
+            lruList.pop_back();
         }
-#ifdef __linux__
-        (void) malloc_trim(0);
-#elif __APPLE__
-        (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
-#endif
-        (void) lruList.emplace_front(key, std::move(value));
+        lruList.emplace_front(key, std::move(value));
         lruHashMap[key] = lruList.begin();
-        return deleteKey;
+        return evicted;
     }
 
     bool SetIfExists(const std::string &key, std::unique_ptr<Cangjie::LSPCompilerInstance> &value)
     {
+        Instance retired;
         std::unique_lock<std::shared_mutex> lock(mtx);
         auto it = lruHashMap.find(key);
-        if (it != lruHashMap.end()) {
-            auto ci = it->second->second.release();
-            it->second->second = std::move(value);
-            lruList.splice(lruList.begin(), lruList, it->second);
-            std::thread deleteCI([ci]() {
-                delete ci;
-            });
-            deleteCI.detach();
-#ifdef __linux__
-            (void) malloc_trim(0);
-#elif __APPLE__
-            (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
-#endif
-            return true;
-        }
-        return false;
+        if (!value || it == lruHashMap.end()) { return false; }
+        retired = std::move(it->second->second);
+        it->second->second = std::move(value);
+        lruList.splice(lruList.begin(), lruList, it->second);
+        return true;
     }
 
     void SetForFullCompiler(const std::string &key, std::unique_ptr<Cangjie::LSPCompilerInstance> &value)
     {
+        Instance instance(std::move(value));
         std::unique_lock<std::shared_mutex> lock(mtx);
-        if (lruHashMap.size() < size) {
-            (void) lruList.emplace_front(key, std::move(value));
+        if (instance && lruHashMap.size() < size && !lruHashMap.count(key)) {
+            lruList.emplace_front(key, std::move(instance));
             lruHashMap[key] = lruList.begin();
-        } else {
-            value.reset(nullptr);
-#ifdef __linux__
-            (void) malloc_trim(0);
-#elif __APPLE__
-            (void) malloc_zone_pressure_relief(malloc_default_zone(), 0);
-#endif
         }
     }
-    std::unique_ptr<Cangjie::LSPCompilerInstance> nullLSPCompilerInstance = nullptr;
 
 private:
     size_t size;
     std::unordered_map<std::string, CacheListIter> lruHashMap{};
-    std::list<std::pair<std::string, std::unique_ptr<Cangjie::LSPCompilerInstance>>> lruList{};
+    std::list<std::pair<std::string, Instance>> lruList{};
     std::shared_mutex mtx;
 };
 } // namespace ark
