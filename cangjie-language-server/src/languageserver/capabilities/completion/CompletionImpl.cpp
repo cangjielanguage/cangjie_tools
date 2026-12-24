@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <vector>
 #include "CompletionEnv.h"
@@ -87,8 +88,12 @@ bool InterpolationString(
         if (prefix.back() == '.') {
             prefix = ".";
         } else {
-            pos.column = pos.column - static_cast<int>((prefix.size() - (found + 1)));
-            prefix = prefix.substr(found + 1, (prefix.size() - (found - 1)));
+            const auto suffixLength = prefix.size() - found - 1;
+            if (pos.column <= 0 || suffixLength >= static_cast<size_t>(pos.column)) {
+                return false;
+            }
+            pos.column -= static_cast<int>(suffixLength);
+            prefix = prefix.substr(found + 1);
         }
         dotCompleter.Complete(input, pos, chainedName);
         return true;
@@ -113,7 +118,7 @@ std::string GetInterpolationThisPrefix(const std::vector<Token> &tokens, size_t 
     }
     const auto &member = tokens[memberIndex];
     if (member.kind != TokenKind::IDENTIFIER || member.Begin() != dot.End() || pos <= member.Begin() ||
-        pos > member.End()) {
+        pos > member.End() || pos.line != member.Begin().line || member.Begin().column <= 0) {
         return {};
     }
     if (pos == member.End() && memberIndex + 1 < tokens.size() && tokens[memberIndex + 1].kind == TokenKind::DOT) {
@@ -143,7 +148,7 @@ std::string GetTokenTextAtCursor(const Token &token, const Position &cur)
     }
     if (token.End() > cur) {
         // Column differences are byte offsets only on the token's starting line.
-        if (cur.line != token.Begin().line) {
+        if (cur.line != token.Begin().line || token.Begin().column <= 0) {
             return {};
         }
         int offset = std::max(0, cur.column - token.Begin().column);
@@ -239,9 +244,19 @@ std::string GetInterpolationPlainPrefix(const std::vector<Token> &newTokens, con
 std::string GetInterpolationPrefix(const ark::ArkAST &input, const StringPart &str, Position &pos)
 {
     const std::string interpolation = "${";
-    size_t size = interpolation.size();
-    Position exprPos = {str.begin.line, str.begin.column + static_cast<int>(size)};
-    std::string value = str.value.substr(size, str.value.length() - size - 1);
+    const auto size = interpolation.size();
+    if (str.value.compare(0, size, interpolation) != 0 || str.value.size() <= size ||
+        str.begin.column <= 0 || str.begin.column > std::numeric_limits<int>::max() - static_cast<int>(size) ||
+        !input.packageInstance || !input.sourceManager) {
+        return {};
+    }
+    Position exprPos = str.begin;
+    exprPos.column += static_cast<int>(size);
+    // An unfinished expression still contains useful tokens up to the cursor.
+    std::string value = str.value.substr(size);
+    if (value.back() == '}') {
+        value.pop_back();
+    }
     Lexer lexer(value, input.packageInstance->diag, *input.sourceManager, exprPos);
     auto tokens = lexer.GetTokens();
     for (size_t i = 0; i < tokens.size(); ++i) {
@@ -301,12 +316,13 @@ void CompletionImpl::CodeComplete(const ArkAST &input,
     // Get completion prefix
     Token tok = input.tokens[static_cast<unsigned int>(index)];
     curToken = tok;
-    prefix = tok.Value().substr(0, static_cast<unsigned int>(pos.column - tok.Begin().column));
+    prefix = GetTokenTextAtCursor(tok, pos);
     // For STRING_LITERAL, caculate accurate completino prefix.
     // If cursor isn't in interpolation, no code completion support.
     if (tok.kind == TokenKind::STRING_LITERAL || tok.kind == TokenKind::MULTILINE_STRING
         || tok.kind == TokenKind::MULTILINE_RAW_STRING || tok.kind == TokenKind::RUNE_LITERAL
         || tok.kind == TokenKind::RUNE_BYTE_LITERAL) {
+        if (!input.packageInstance || !input.sourceManager) { return; }
         bool isInExpr = false;
         Lexer lexer = Lexer(input.tokens, input.packageInstance->diag, *input.sourceManager);
         auto stringParts = lexer.GetStrParts(tok);
