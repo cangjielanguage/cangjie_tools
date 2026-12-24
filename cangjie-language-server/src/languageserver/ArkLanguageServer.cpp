@@ -419,7 +419,7 @@ nlohmann::json GetServerCapabilities(int syncKind)
     serverCapabilities["completionProvider"]["resolveProvider"] = false;
     serverCapabilities["breakpointsProvider"] = true;
     if (!MessageHeaderEndOfLine::GetIsDeveco()) {
-        serverCapabilities["codeLensProvider"]["resolveProvider"] = true;
+        serverCapabilities["codeLensProvider"]["resolveProvider"] = false;
     }
     serverCapabilities["crossLanguageDefinition"] = true;
     serverCapabilities["findFileReferences"] = true;
