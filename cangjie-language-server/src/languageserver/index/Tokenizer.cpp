@@ -84,7 +84,7 @@ struct IdenitifierTokenizer {
             std::transform(token.begin(), token.end(), tokenBuffer.begin(), ToLower);
             callback(tokenBuffer, token.size());
         };
-        std::string text = orig_text.data();
+        std::string text(orig_text);
         while (!text.empty()) {
             std::string fragment;
             std::tie(fragment, text) = Split(text);

@@ -242,11 +242,20 @@ SQL(SelectCompletions,
          completions.*
   FROM symbols
   JOIN completions ON symbols.ID = completions.SymbolID
-  Where symbols.Name LIKE :Name COLLATE NOCASE AND symbols.Modifier IN (2,3,4)
+  Where symbols.Name LIKE :Name ESCAPE '!' COLLATE NOCASE AND symbols.Modifier IN (2,3,4)
 );
 
 SQL(SelectCompletion,
   SELECT * FROM completions WHERE SymbolID = :SymbolID
+);
+
+SQL(SelectSymbolsByLiteralName,
+  SELECT symbols.*, 0 AS Rank
+  FROM symbols
+    WHERE instr(symbols.Name, :Pattern) > 0
+      AND (:Flags IS NULL OR :Flags & Flags)
+      AND (:Scope IS NULL OR :Scope = symbols.Scope)
+    ORDER BY symbols.Name, symbols.ID
 );
 
 SQL(SelectMatchingSymbols,
@@ -587,7 +596,7 @@ SQL(SelectReExportSymbolsWithCompletions,
   SELECT s.CJPackageName, s.SymbolID, s.Name, s.Modifier, s.Kind, s.Signature, s.IsCjoSym, c.Label, c.InsertText
   FROM reexport_symbols s
   LEFT JOIN reexport_completions c ON s.Name = c.Name AND s.SymbolID = c.SymbolID
-  WHERE s.Name LIKE :Prefix COLLATE NOCASE AND s.CJPackageName = :CJPackageName
+  WHERE s.Name LIKE :Prefix ESCAPE '!' COLLATE NOCASE AND s.CJPackageName = :CJPackageName
 );
 
 SQL(SelectReExportSymbolsByName,
