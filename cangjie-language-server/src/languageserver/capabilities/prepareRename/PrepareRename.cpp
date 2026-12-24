@@ -93,7 +93,8 @@ Range PrepareRename::PrepareImpl(const ArkAST &ast, Cangjie::Position pos, Messa
 
     SetRangForInterpolatedStrInRename(curToken, node, range, pos);
 
-    if (curToken.Value().substr(0, 1) == "`" && curToken.Value().substr(curToken.Value().size() - 1, 1) == "`") {
+    const auto &spelling = curToken.Value();
+    if (spelling.size() >= 2 && spelling.front() == '`' && spelling.back() == '`') {
         range.start = range.start + 1;
         range.end = range.end - 1;
     }

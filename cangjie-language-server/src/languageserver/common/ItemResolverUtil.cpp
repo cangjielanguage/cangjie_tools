@@ -522,14 +522,23 @@ std::string ItemResolverUtil::FetchTypeString(const Cangjie::AST::Type &type)
 template <typename T>
 std::string ItemResolverUtil::GetGenericString(const T &t)
 {
+    if (!t.decl) {
+        return {};
+    }
     std::string typeStr = t.decl->identifier;
-    if (t.decl->generic) {
-        typeStr += "<";
-        for (const auto &parameter : t.decl->generic->typeParameters) {
-            typeStr += parameter->identifier;
-            typeStr += ",";
+    if (!t.decl->generic) {
+        return typeStr;
+    }
+    bool first = true;
+    for (const auto &parameter : t.decl->generic->typeParameters) {
+        if (!parameter) {
+            continue;
         }
-        typeStr = typeStr.substr(0, typeStr.size() - 1);
+        typeStr += first ? "<" : ",";
+        typeStr += parameter->identifier;
+        first = false;
+    }
+    if (!first) {
         typeStr += ">";
     }
     return typeStr;
