@@ -30,6 +30,9 @@ bool TweakUtils::Contain(Node &node, const Range &range)
 
 size_t TweakUtils::FindTokenBoundaryPos(const std::string &text, const std::string &token)
 {
+    if (token.empty()) {
+        return std::string::npos;
+    }
     size_t searchPos = 0;
     while (searchPos < text.size()) {
         size_t pos = text.find(token, searchPos);
@@ -243,6 +246,9 @@ std::string TweakUtils::GetTypeName(const Ty &ty)
     for (size_t i = 0; i < tupleTy->typeArgs.size(); ++i) {
         if (i > 0) {
             typeName << ", ";
+        }
+        if (!tupleTy->typeArgs[i]) {
+            return {};
         }
         typeName << GetTypeName(*tupleTy->typeArgs[i]);
     }

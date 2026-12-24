@@ -110,13 +110,16 @@ void HandleFuncAndPropDecl(unsigned int fileID, const Decl &decl, std::set<Docum
     }
 }
 
-std::string DocumentHighlightImpl::curFilePath = "";
+thread_local std::string DocumentHighlightImpl::curFilePath = "";
 
 void DocumentHighlightImpl::FindDocumentHighlights(const ArkAST &ast, std::set<DocumentHighlight> &result,
                                                    Position pos)
 {
     Logger &logger = Logger::Instance();
     logger.LogMessage(MessageType::MSG_LOG, "DocumentHighlightImpl::FindDocumentHighlights in.");
+    if (!ast.file || !ast.packageInstance || !ast.packageInstance->ctx) {
+        return;
+    }
     // update pos fileID
     pos.fileID = ast.fileID;
     // adjust position from IDE to AST
@@ -124,7 +127,7 @@ void DocumentHighlightImpl::FindDocumentHighlights(const ArkAST &ast, std::set<D
     PositionIDEToUTF8(ast.tokens, pos, *ast.file);
     if (ast.IsFilterTokenInHighlight(pos)) { return; }
     // get curFilePath
-    curFilePath = ast.file ? ast.file->filePath : "";
+    curFilePath = ast.file->filePath;
     std::vector<Symbol *> syms;
     std::vector<Ptr<Cangjie::AST::Decl> > decls;
     Ptr<Decl> secend = ast.GetDeclByPosition(pos, syms, decls, {true, false});
@@ -142,7 +145,7 @@ void DocumentHighlightImpl::FindDocumentHighlights(const ArkAST &ast, std::set<D
                          ", " + std::to_string(decl->identifier.Begin().column) + ")";
             auto curSyms = SearchContext(ast.packageInstance->ctx, query);
             for (const auto &sym: curSyms) {
-                if (sym->name != decl->identifier.Val()) { continue; }
+                if (!sym || sym->name != decl->identifier.Val()) { continue; }
                 if (auto realDecl = DynamicCast<Decl*>(sym->node)) {
                     decl = realDecl;
                 }

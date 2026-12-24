@@ -93,7 +93,7 @@ void SelectionTree::BuildTreeNode(SelectionTreeNode *rootTreeNode, Position star
 const SelectionTree::SelectionTreeNode *SelectionTree::CommonAncestor() const
 {
     const SelectionTreeNode *Ancestor = Root.get();
-    while (Ancestor->Children.size() == 1 && Ancestor->selected != Selection::Unselected) {
+    while (Ancestor && Ancestor->Children.size() == 1 && Ancestor->selected != Selection::Unselected) {
         Ancestor = Ancestor->Children.front().get();
     }
     // Returning nullptr here is a bit unprincipled, but it makes the API safer:
