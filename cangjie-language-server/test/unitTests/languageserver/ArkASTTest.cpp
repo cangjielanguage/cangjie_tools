@@ -334,3 +334,102 @@ TEST(ArkASTTest, CheckInQuoteWithMacroExpandDecl) {
     // to test the position comparison logic
     EXPECT_FALSE(ast.CheckInQuote(nullMacroDecl, pos));
 }
+
+// Test token-based filter and binary search helpers with real tokens
+TEST(ArkASTTest, TokenHelpersWithTokens)
+{
+    ArkAST ast = CreateArkAST();
+
+    // Empty tokens / invalid ranges
+    Cangjie::Position pos{0, 1, 1};
+    EXPECT_EQ(ast.GetCurTokenSkipSpace(pos, 1, 0, 0), -1);
+    EXPECT_EQ(ast.GetCurTokenByPos(pos, 1, 0), -1);
+
+    // Build a small token stream: @ Deprecated x = 1
+    Token atTok(TokenKind::AT);
+    atTok.SetValuePos("@", Position{0, 1, 1}, Position{0, 1, 2});
+    Token annoTok(TokenKind::IDENTIFIER);
+    annoTok.SetValuePos("Deprecated", Position{0, 1, 2}, Position{0, 1, 12});
+    Token identTok(TokenKind::IDENTIFIER);
+    identTok.SetValuePos("x", Position{0, 1, 13}, Position{0, 1, 14});
+    ast.tokens.push_back(atTok);
+    ast.tokens.push_back(annoTok);
+    ast.tokens.push_back(identTok);
+
+    // Skip-space search takes both midIndex+1 branches.
+    EXPECT_GE(ast.GetCurTokenSkipSpace(Position{0, 1, 13}, 0, 2, 2), 0);
+    EXPECT_EQ(ast.GetCurTokenSkipSpace(Position{0, 1, 13}, 0, 2, 1), -1);
+
+    // Current token lookup branches.
+    EXPECT_GE(ast.GetCurTokenByPos(Position{0, 1, 2}, 0, 2), 0);
+    EXPECT_GE(ast.GetCurTokenByPos(Position{0, 1, 13}, 0, 2), 0);
+    EXPECT_EQ(ast.GetCurTokenByPos(Position{0, 1, 20}, 0, 2), -1);
+
+    // Filter token is false for identifiers and true for THIS/SUPER.
+    EXPECT_FALSE(ast.IsFilterToken(Position{0, 1, 13}));
+    EXPECT_FALSE(ast.IsFilterTokenInHighlight(Position{0, 1, 13}));
+    EXPECT_TRUE(ast.IsFilterTokenInHighlight(Position{0, 1, 2}));
+
+    Token thisTok(TokenKind::THIS);
+    thisTok.SetValuePos("this", Position{0, 1, 1}, Position{0, 1, 5});
+    ast.tokens.clear();
+    ast.tokens.push_back(thisTok);
+    EXPECT_TRUE(ast.IsFilterToken(Position{0, 1, 1}));
+    EXPECT_TRUE(ast.IsFilterTokenInHighlight(Position{0, 1, 1}));
+
+    Token superTok(TokenKind::SUPER);
+    superTok.SetValuePos("super", Position{0, 1, 1}, Position{0, 1, 6});
+    ast.tokens.clear();
+    ast.tokens.push_back(superTok);
+    EXPECT_TRUE(ast.IsFilterToken(Position{0, 1, 1}));
+    EXPECT_TRUE(ast.IsFilterTokenInHighlight(Position{0, 1, 1}));
+}
+
+// Test GetDelFromType with a real PrimitiveTy and nullptr target
+TEST(ArkASTTest, GetDelFromTypePrimitive)
+{
+    ArkAST ast = CreateArkAST();
+    auto node = OwnedPtr<PrimitiveType>(new PrimitiveType());
+    node->kind = TypeKind::TYPE_INT32;
+    PrimitiveTy primTy(TypeKind::TYPE_INT32);
+    node->SetTy(ModalTy{DataTy(&primTy)});
+    EXPECT_EQ(ast.GetDelFromType(node.get()), nullptr);
+}
+
+// Test FindRealGenericParamDeclForExtend handles null/invalid symbols
+TEST(ArkASTTest, FindRealGenericParamDeclForExtendEdges)
+{
+    ArkAST ast = CreateArkAST();
+    std::vector<Cangjie::AST::Symbol*> syms;
+    EXPECT_EQ(ast.FindRealGenericParamDeclForExtend("T", syms), nullptr);
+    syms.push_back(nullptr);
+    EXPECT_EQ(ast.FindRealGenericParamDeclForExtend("T", syms), nullptr);
+}
+
+TEST(ArkASTTest, FilterAndQuoteEdgeBranches)
+{
+    ArkAST ast = CreateArkAST();
+    ast.tokens.clear();
+    EXPECT_TRUE(ast.IsFilterToken(Position{0, 1, 1}));
+    EXPECT_TRUE(ast.IsFilterTokenInHighlight(Position{0, 1, 1}));
+
+    auto plain = OwnedPtr<InvalidExpr>(new InvalidExpr());
+    EXPECT_FALSE(ast.CheckInQuote(nullptr, Position{0, 1, 1}));
+    EXPECT_FALSE(ast.CheckInQuote(plain.get(), Position{0, 1, 1}));
+
+    auto macroDecl = OwnedPtr<MacroExpandDecl>(new MacroExpandDecl());
+    macroDecl->identifier = SrcIdentifier("foo", Position{0, 1, 5}, Position{0, 1, 8}, false);
+    macroDecl->begin = Position{0, 1, 5};
+    macroDecl->end = Position{0, 1, 12};
+    EXPECT_FALSE(ast.CheckInQuote(macroDecl.get(), Position{0, 1, 5}));
+    EXPECT_TRUE(ast.CheckInQuote(macroDecl.get(), Position{0, 1, 4}));
+    EXPECT_TRUE(ast.CheckInQuote(macroDecl.get(), Position{0, 1, 10}));
+    macroDecl->invocation.fullNameDotPos.push_back(Position{0, 1, 8});
+    EXPECT_TRUE(ast.CheckInQuote(macroDecl.get(), Position{0, 1, 8}));
+    EXPECT_FALSE(ast.CheckInQuote(macroDecl.get(), Position{0, 1, 9}));
+
+    auto node = OwnedPtr<InvalidExpr>(new InvalidExpr());
+    std::vector<Symbol *> emptySyms;
+    EXPECT_EQ(ast.GetNodeBySymbols(ast, node.get(), emptySyms, "", 0), node.get());
+    EXPECT_EQ(ast.GetNodeBySymbols(ast, node.get(), emptySyms, "q", 1), node.get());
+}

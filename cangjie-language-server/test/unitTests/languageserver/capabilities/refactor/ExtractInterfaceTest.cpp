@@ -17,6 +17,22 @@
 
 using namespace Cangjie::AST;
 
+namespace {
+// Line/column/index literals used by the scenarios below (named for G.CNS.02).
+constexpr int COL_3 = 3;
+constexpr int COL_5 = 5;
+constexpr int COL_9 = 9;
+constexpr int COL_10 = 10;
+constexpr int COL_11 = 11;
+constexpr int COL_12 = 12;
+constexpr int COL_16 = 16;
+constexpr int LINE_7 = 7;
+constexpr int LINE_8 = 8;
+constexpr int LINE_9 = 9;
+constexpr int VALUE_3 = 3;
+constexpr std::size_t COUNT_2 = 2;
+} // namespace
+
 namespace ark {
 class Tweak {
 public:
@@ -45,6 +61,10 @@ std::unordered_set<std::string> ParseSelectedMembers(const std::map<std::string,
 std::optional<std::string> ParseInheritedMemberSignature(const std::string &signature);
 std::string NormalizeTypeNameForCompare(std::string name);
 std::string ToSnakeCaseFileName(const std::string &name);
+std::string NormalizeUriString(const std::string &uri);
+std::unordered_set<std::string> BuildAllowedMemberNames(const std::vector<std::string> &members);
+std::unordered_set<std::string> ParseSelectedInheritedMemberTypes(
+    const std::unordered_set<std::string> &chosen);
 std::string ResolveTargetFilePath(const std::string &targetPath, const std::string &interfaceName);
 bool IsValidPackageName(const std::string &packageName);
 bool IsTypeReferenceMatch(const Cangjie::AST::Type &type, const Cangjie::AST::Decl &targetDecl,
@@ -76,7 +96,7 @@ void AppendCreateFileDocumentChange(Tweak::Effect &effect, const std::string &ta
 
 using namespace ark;
 
-TEST(ExtractInterfaceTest, VisibilityOptionsAndNames)
+static void VisibilityOptionsAndNamesPart1()
 {
     Decl decl;
     EXPECT_EQ(GetVisibility(decl), "public");
@@ -91,9 +111,7 @@ TEST(ExtractInterfaceTest, VisibilityOptionsAndNames)
     decl.DisableAttr(Attribute::INTERNAL);
     decl.EnableAttr(Attribute::PRIVATE);
     EXPECT_EQ(GetVisibility(decl), "private");
-
     EXPECT_EQ(EscapeJsonString("a\"b\\c"), "a\\\"b\\\\c");
-
     std::map<std::string, std::string> options{{"enabled", "true"}, {"disabled", "false"},
         {"implementationClassName", "  PersonImpl  "}};
     EXPECT_TRUE(ParseBoolOption(options, "enabled", false));
@@ -101,21 +119,57 @@ TEST(ExtractInterfaceTest, VisibilityOptionsAndNames)
     EXPECT_TRUE(ParseBoolOption(options, "missing", true));
     EXPECT_EQ(ResolveImplementationClassName(options, "Fallback"), "PersonImpl");
     EXPECT_EQ(ResolveImplementationClassName({}, "  Fallback  "), "Fallback");
-
     EXPECT_EQ(ToSnakeCaseFileName("PersonImpl"), "person_impl");
     EXPECT_EQ(ToSnakeCaseFileName("URLParser2"), "url_parser2");
     EXPECT_EQ(ToSnakeCaseFileName("person impl"), "person_impl");
+    EXPECT_EQ(ToSnakeCaseFileName("__"), "__");
+    EXPECT_EQ(ToSnakeCaseFileName("A"), "a");
+    EXPECT_EQ(ToSnakeCaseFileName("aB"), "a_b");
+    EXPECT_EQ(ToSnakeCaseFileName("ABc"), "a_bc");
+    EXPECT_EQ(ToSnakeCaseFileName("a__b"), "a_b");
+    EXPECT_EQ(ToSnakeCaseFileName("a_"), "a");
+    EXPECT_EQ(ToSnakeCaseFileName("___"), "___");
+    EXPECT_EQ(ToSnakeCaseFileName("2A"), "2_a");
+    EXPECT_EQ(ToSnakeCaseFileName(""), "");
+    EXPECT_EQ(NormalizeUriString(""), "");
+    EXPECT_FALSE(NormalizeUriString("file:///D:/tmp/demo.cj").empty());
+    EXPECT_FALSE(NormalizeUriString("D:/tmp/demo.cj").empty());
     EXPECT_EQ(ResolveTargetFilePath("", "Person"), "");
     EXPECT_EQ(ResolveTargetFilePath("D:/tmp/person.cj", "Person"), "D:/tmp/person.cj");
+    EXPECT_EQ(ResolveTargetFilePath("D:/tmp/person.txt", ""), "D:/tmp/person.txt");
+    EXPECT_TRUE(ResolveTargetFilePath("D:/tmp/person.txt", "PersonImpl").find("person_impl.cj") !=
+        std::string::npos);
+}
+
+static void VisibilityOptionsAndNamesPart2()
+{
     EXPECT_TRUE(ResolveTargetFilePath("D:/tmp", "PersonImpl").find("person_impl.cj") !=
         std::string::npos);
-
+    EXPECT_TRUE(ResolveImplementationClassName({{"implementationClassName", "   "}}, "Fallback") ==
+        "Fallback");
+    auto allowedNames = BuildAllowedMemberNames({"noParen", "(x): Unit", "  func f(): Unit", ""});
+    ASSERT_EQ(allowedNames.size(), 1u);
+    EXPECT_TRUE(allowedNames.count("func f") > 0);
+    auto emptyAllowed = BuildAllowedMemberNames({});
+    EXPECT_TRUE(emptyAllowed.empty());
+    auto selectedTypes = ParseSelectedInheritedMemberTypes(
+        {"func f(): Unit", "<: pkg.Base<Int64>", "<:   ", "<: Other", "<: Base"});
+    EXPECT_TRUE(selectedTypes.count("Base") > 0);
+    EXPECT_TRUE(selectedTypes.count("Other") > 0);
+    EXPECT_EQ(NormalizeTypeNameForCompare("pkg."), "pkg.");
+    EXPECT_EQ(NormalizeTypeNameForCompare("pkg.Outer.Inner<T>"), "Inner");
     EXPECT_TRUE(IsValidPackageName("ohos.demo"));
     EXPECT_FALSE(IsValidPackageName(""));
     EXPECT_FALSE(IsValidPackageName("default"));
     EXPECT_FALSE(IsValidPackageName("a/b"));
     EXPECT_FALSE(IsValidPackageName("a\\b"));
     EXPECT_FALSE(IsValidPackageName("a:b"));
+}
+
+TEST(ExtractInterfaceTest, VisibilityOptionsAndNames)
+{
+    VisibilityOptionsAndNamesPart1();
+    VisibilityOptionsAndNamesPart2();
 }
 
 TEST(ExtractInterfaceTest, SelectedMembersAndTypes)
@@ -155,6 +209,15 @@ TEST(ExtractInterfaceTest, SelectedMembersAndTypes)
     EXPECT_EQ(NormalizeTypeNameForCompare(" pkg.Base<Int64> "), "Base");
     EXPECT_EQ(NormalizeTypeNameForCompare("Simple"), "Simple");
     EXPECT_EQ(NormalizeTypeNameForCompare(""), "");
+    std::unordered_set<std::string> invalidJson;
+    EXPECT_FALSE(ParseSelectedMembersFromJson("[", invalidJson));
+    EXPECT_FALSE(ParseSelectedMembersFromJson("   ", invalidJson));
+    std::unordered_set<std::string> emptySig;
+    AddSelectedMemberSignature(emptySig, "   ");
+    EXPECT_TRUE(emptySig.empty());
+    std::unordered_set<std::string> multiline;
+    ParseSelectedMembersFromText("", multiline);
+    EXPECT_TRUE(multiline.empty());
 }
 
 TEST(ExtractInterfaceTest, ParseSelectedTypeReferenceEntryAndCompareLocation)
@@ -176,14 +239,14 @@ TEST(ExtractInterfaceTest, ParseSelectedTypeReferenceEntryAndCompareLocation)
     });
     ASSERT_TRUE(parsed.has_value());
     EXPECT_FALSE(parsed->uri.file.empty());
-    EXPECT_EQ(parsed->range.start.line, 7);
-    EXPECT_EQ(parsed->range.start.column, 3);
-    EXPECT_EQ(parsed->range.end.line, 7);
-    EXPECT_EQ(parsed->range.end.column, 9);
+    EXPECT_EQ(parsed->range.start.line, LINE_7);
+    EXPECT_EQ(parsed->range.start.column, COL_3);
+    EXPECT_EQ(parsed->range.end.line, LINE_7);
+    EXPECT_EQ(parsed->range.end.column, COL_9);
 
     Location same = *parsed;
     EXPECT_TRUE(IsSameSelectedTypeReference(*parsed, same));
-    same.range.end.column = 10;
+    same.range.end.column = COL_10;
     EXPECT_FALSE(IsSameSelectedTypeReference(*parsed, same));
 }
 
@@ -196,17 +259,17 @@ TEST(ExtractInterfaceTest, NameReferenceRangeSupportsRefExprAndMemberAccess)
     ref.ref.identifier = Cangjie::SrcIdentifier("radius", {1, 8, 5}, {1, 8, 11}, false);
     auto refRange = GetNameReferenceRange(ref);
     ASSERT_TRUE(refRange.has_value());
-    EXPECT_EQ(refRange->start.line, 8);
-    EXPECT_EQ(refRange->start.column, 5);
-    EXPECT_EQ(refRange->end.column, 11);
+    EXPECT_EQ(refRange->start.line, LINE_8);
+    EXPECT_EQ(refRange->start.column, COL_5);
+    EXPECT_EQ(refRange->end.column, COL_11);
 
     MemberAccess access;
     access.field = Cangjie::SrcIdentifier("base", {1, 9, 12}, {1, 9, 16}, false);
     auto accessRange = GetNameReferenceRange(access);
     ASSERT_TRUE(accessRange.has_value());
-    EXPECT_EQ(accessRange->start.line, 9);
-    EXPECT_EQ(accessRange->start.column, 12);
-    EXPECT_EQ(accessRange->end.column, 16);
+    EXPECT_EQ(accessRange->start.line, LINE_9);
+    EXPECT_EQ(accessRange->start.column, COL_12);
+    EXPECT_EQ(accessRange->end.column, COL_16);
 }
 
 TEST(ExtractInterfaceTest, ImportInterfaceEditRejectsInvalidOrSameDirectoryInputs)
@@ -255,10 +318,10 @@ TEST(ExtractInterfaceTest, TypeReferenceMatchCoversTargetAndRangeBranches)
 TEST(ExtractInterfaceTest, HeaderClauseInsertOffsetCoversWhereBodyAndFallback)
 {
     std::string headerWithWhere = "class Box<T>   where T <: ToString {";
-    EXPECT_EQ(FindHeaderClauseInsertOffset(headerWithWhere), headerWithWhere.find("where") - 3);
+    EXPECT_EQ(FindHeaderClauseInsertOffset(headerWithWhere), headerWithWhere.find("where") - VALUE_3);
 
     std::string headerWithBody = "class Person   {";
-    EXPECT_EQ(FindHeaderClauseInsertOffset(headerWithBody), headerWithBody.find("{") - 3);
+    EXPECT_EQ(FindHeaderClauseInsertOffset(headerWithBody), headerWithBody.find("{") - VALUE_3);
 
     std::string headerWithoutBody = "class Person";
     EXPECT_EQ(FindHeaderClauseInsertOffset(headerWithoutBody), headerWithoutBody.size());
@@ -295,7 +358,7 @@ TEST(ExtractInterfaceTest, AppendCreateFileDocumentChangeAddsCreateAndEditEntrie
     Tweak::Effect effect;
     AppendCreateFileDocumentChange(effect, "D:/pkg/demo/printable.cj", edit);
 
-    ASSERT_EQ(effect.documentChanges.size(), 2);
+    ASSERT_EQ(effect.documentChanges.size(), COUNT_2);
     EXPECT_EQ(effect.documentChanges[0].at("kind"), "create");
     ASSERT_TRUE(effect.documentChanges[0].contains("uri"));
     EXPECT_NE(effect.documentChanges[0].at("uri").get<std::string>().find("printable.cj"), std::string::npos);

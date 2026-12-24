@@ -3,8 +3,8 @@
     "default": {
       "deviceSysCap": {
         "phone": [
-          "/root/workspace/cangjie/modal/cangjie_tools_private/cangjie-language-server/test/testChr/newFeature/syscapCompletion/sysconfig/phone.json",
-          "/root/workspace/cangjie/modal/cangjie_tools_private/cangjie-language-server/test/testChr/newFeature/syscapCompletion/sysconfig/phone-hmos.json"
+          "d:\\temp\\temp4\\cangjie_tools\\cangjie-language-server\\test\\testChr\\newFeature\\syscapCompletion\\sysconfig\\phone.json",
+          "d:\\temp\\temp4\\cangjie_tools\\cangjie-language-server\\test\\testChr\\newFeature\\syscapCompletion\\sysconfig\\phone-hmos.json"
         ]
       }
     }
