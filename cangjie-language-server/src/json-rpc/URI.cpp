@@ -47,9 +47,9 @@ static std::optional<unsigned> HexDigitValue(char c)
 {
     if (c >= '0' && c <= '9') {
         return static_cast<unsigned>(static_cast<int>(c) - static_cast<int>('0'));
-    } else if (c >= 'a' && c <= 'z') {
+    } else if (c >= 'a' && c <= 'f') {
         return static_cast<unsigned>(static_cast<int>(c) - static_cast<int>('a')) + 10U;
-    } else if (c >= 'A' && c <= 'Z') {
+    } else if (c >= 'A' && c <= 'F') {
         return static_cast<unsigned>(static_cast<int>(c) - static_cast<int>('A')) + 10U;
     } else {
         return std::nullopt;
@@ -93,7 +93,7 @@ static std::string PercentDecode(std::string content)
             result += *it;
             continue;
         }
-        if (*it == '%' && it + URI_SECOND_POS < e && IsHexDigit(*(it + 1)) &&
+        if (e - it > URI_SECOND_POS && IsHexDigit(*(it + 1)) &&
             IsHexDigit(*(it + URI_SECOND_POS))) {
             // Get the character on certain position
             auto hexValue = HexFromNibbles(*(it + 1), *(it + URI_SECOND_POS));
@@ -187,11 +187,11 @@ URI URI::Parse(const std::string& origUri)
     auto schemeStr = uri.substr(0, pos);
     u.scheme = PercentDecode(schemeStr);
     uri = uri.substr(pos + 1);
-    if (uri.find_first_of("//") == 0) {
+    if (uri.compare(0, URI_SECOND_POS, "//") == 0) {
         uri = uri.substr(URI_SECOND_POS); // URI Format file:///%d
         pos = uri.find('/');
         u.authority = PercentDecode(uri.substr(0, pos));
-        uri = uri.substr(pos);
+        uri = pos == std::string::npos ? std::string{} : uri.substr(pos);
     }
     size_t oneMb = 1024 * 1024;
     // 1MB limit
