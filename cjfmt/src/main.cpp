@@ -11,7 +11,11 @@
 #include "cangjie/Parse/Parser.h"
 #include "cangjie/Utils/FileUtil.h"
 
+#ifdef __linux__
+#include <sys/stat.h>
+#else
 #include <filesystem>
+#endif
 #include <istream>
 #include <string>
 
@@ -48,6 +52,28 @@ int FmtFile(const std::string& fmtFilePath, const std::string& fileOutputPath, c
     return OK;
 }
 
+bool NeedsCjSuffix(const std::string& path, const std::string& name)
+{
+    // Keep the existing behavior for directory-only paths.
+    if (name.empty() || name == "." || name == "..") {
+        return path.find(".cj") == std::string::npos;
+    }
+    return path.size() < MINIMUM_CJ_FILE_NAME || !HasEnding(name, ".cj");
+}
+
+bool MayOverwriteSource(const std::string& source, const std::string& target)
+{
+#ifdef __linux__
+    struct stat src {};
+    struct stat dst {};
+    return stat(source.c_str(), &src) != 0 || stat(target.c_str(), &dst) != 0 ||
+        (src.st_dev == dst.st_dev && src.st_ino == dst.st_ino);
+#else
+    std::error_code ec;
+    return std::filesystem::equivalent(source, target, ec) || ec;
+#endif
+}
+
 int EditFileNameAndPath(std::string& fmtFilePath, std::string& fileOutputPath)
 {
     if (!FileUtil::FileExist(fmtFilePath)) {
@@ -63,14 +89,9 @@ int EditFileNameAndPath(std::string& fmtFilePath, std::string& fileOutputPath)
             Errorln("Cannot resolve output directory: " + dir);
             return ERR;
         }
-        if (fileOutputPath.size() < MINIMUM_CJ_FILE_NAME || fileOutputPath.find(".cj") == std::string::npos) {
-            fileOutputPath = fileOutputPath + ".cj";
-        } else if (!HasEnding(name, ".cj") && !name.empty() && name != "." && name != "..") {
-            // Only newly suffixed paths can turn a separate output into an unintended in-place write.
+        if (NeedsCjSuffix(fileOutputPath, name)) {
             fileOutputPath += ".cj";
-            std::error_code ec;
-            if (FileUtil::FileExist(fileOutputPath) &&
-                (std::filesystem::equivalent(fmtFilePath, fileOutputPath, ec) || ec)) {
+            if (FileUtil::FileExist(fileOutputPath) && MayOverwriteSource(fmtFilePath, fileOutputPath)) {
                 Errorln("Adding .cj may overwrite the source file.");
                 return ERR;
             }
