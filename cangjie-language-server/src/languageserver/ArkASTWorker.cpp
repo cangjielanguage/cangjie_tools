@@ -319,7 +319,8 @@ void ArkASTWorker::DoCompletionWithASTCache(
         return;
     }
     int fileID = GetFileIDForCompletion(file);
-    if (fileID == -1) {
+    if (fileID <= 0) {
+        action(InputsAndAST{inputs, nullptr, "", false});
         return;
     }
     pos.fileID = static_cast<unsigned int>(fileID);
