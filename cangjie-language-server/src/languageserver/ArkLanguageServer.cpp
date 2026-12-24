@@ -442,7 +442,7 @@ nlohmann::json GetServerCapabilities(int syncKind)
     }
     // adapt for vscode clangd
     serverCapabilities["semanticTokensProvider"]["range"] = false;
-    serverCapabilities["semanticTokensProvider"]["full"]["delta"] = true;
+    serverCapabilities["semanticTokensProvider"]["full"] = true;
 
     if (MessageHeaderEndOfLine::GetIsDeveco()) {
         serverCapabilities["codeActionProvider"] = true;
