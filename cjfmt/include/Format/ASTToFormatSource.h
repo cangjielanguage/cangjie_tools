@@ -216,7 +216,8 @@ public:
         doc.members.emplace_back(DocType::STRING, level, "}");
     };
 
-    template <typename T> void AddBodyMembers(Doc& doc, const std::vector<T>& members, int level)
+    template <typename T> void AddBodyMembers(
+        Doc& doc, const std::vector<T>& members, int level, BreakKind separator = BreakKind::GENERIC)
     {
         Ptr<Cangjie::AST::Node> previous = nullptr;
         for (auto& n : members) {
@@ -224,7 +225,7 @@ public:
                 if (ShouldAddEmptyLineBetween(previous, n.get())) {
                     doc.members.emplace_back(DocType::SEPARATE, level, "");
                 }
-                doc.members.emplace_back(DocType::LINE, level, "");
+                doc.members.emplace_back(DocType::LINE, level, "").breakKind = separator;
             }
             doc.members.emplace_back(ASTToDoc(n.get(), level));
             previous = n.get();

@@ -32,6 +32,9 @@ void ProcessInterpolationDoc(const Doc& doc, std::vector<const Doc*>& pending,
         case DocType::HARDLINE:
         case DocType::SEPARATE:
         case DocType::SOFTLINE_WITH_SPACE:
+            if (doc.breakKind == BreakKind::STATEMENT && !result.empty() && result.back() != ';') {
+                result += ';';
+            }
             pendingSpace = true;
             break;
         case DocType::LINE_DOT:
@@ -146,10 +149,9 @@ void LitConstExprFormatter::AddSiPartExpr(Doc& doc, Ptr<Expr> expr, std::string&
         if (isSingleLine) {
             strValue += "${";
             auto interpolationExpr = As<ASTKind::INTERPOLATION_EXPR>(expr);
-            for (auto& node : interpolationExpr->block->body) {
-                auto nodeDoc = astToFormatSource.ASTToDoc(node, level);
-                strValue += FormatSingleLineInterpolation(nodeDoc);
-            }
+            Doc body(DocType::CONCAT, level, "");
+            astToFormatSource.AddBodyMembers(body, interpolationExpr->block->body, level, BreakKind::STATEMENT);
+            strValue += FormatSingleLineInterpolation(body);
             strValue += "}";
         } else {
             strValue += "${";

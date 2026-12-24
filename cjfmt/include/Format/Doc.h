@@ -86,7 +86,7 @@ enum class Mode {
 // LAMBDA_HEADER groups decide parameter breaks from the parameters' flat width at the current column,
 // independently of the following body or method chain.
 enum class LayoutPolicy { LEGACY, GROUP, FILL, LAMBDA_HEADER };
-enum class BreakKind { GENERIC, LOGICAL, BINARY, LIST, OPEN, MEMBER, ASSIGNMENT };
+enum class BreakKind { GENERIC, LOGICAL, BINARY, LIST, OPEN, MEMBER, ASSIGNMENT, STATEMENT };
 
 struct Doc {
     DocType type = DocType::INVALID;

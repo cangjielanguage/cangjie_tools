@@ -27,7 +27,7 @@ void BlockFormatter::AddBlock(Doc& doc, const Cangjie::AST::Block& block, int le
     }
     if (block.leftCurlPos == INVALID_POSITION && block.rightCurlPos == INVALID_POSITION) {
         // match case block
-        astToFormatSource.AddBodyMembers(doc, block.body, level);
+        astToFormatSource.AddBodyMembers(doc, block.body, level, BreakKind::STATEMENT);
         return;
     }
 
@@ -58,7 +58,7 @@ void BlockFormatter::AddBlockIsLambda(Doc& doc, const Cangjie::AST::Block& block
             if (n->begin.line > lastEndLine + 1) {
                 doc.members.emplace_back(DocType::SEPARATE, level, "");
             }
-            doc.members.emplace_back(DocType::LINE, level, "");
+            doc.members.emplace_back(DocType::LINE, level, "").breakKind = BreakKind::STATEMENT;
         }
         doc.members.emplace_back(astToFormatSource.ASTToDoc(n.get(), level));
 
@@ -82,7 +82,7 @@ void BlockFormatter::AddDiffLineCurl(Doc& doc, const Cangjie::AST::Block& block,
 {
     doc.members.emplace_back(DocType::STRING, level, " {");
     doc.members.emplace_back(DocType::LINE, level + 1, "");
-    astToFormatSource.AddBodyMembers(doc, block.body, level + 1);
+    astToFormatSource.AddBodyMembers(doc, block.body, level + 1, BreakKind::STATEMENT);
     doc.members.emplace_back(DocType::LINE, level, "");
     doc.members.emplace_back(DocType::STRING, level, "}");
     if (block.hasSemi) {
