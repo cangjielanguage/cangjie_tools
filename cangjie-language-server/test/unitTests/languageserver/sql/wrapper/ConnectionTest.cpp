@@ -6,6 +6,7 @@
 
 
 #include "Connection.cpp"
+#include "Column.h"
 #include <gtest/gtest.h>
 
 using namespace sqldb;
@@ -26,6 +27,28 @@ TEST(ConnectionTest, ExecuteSkipsEmptyStatements)
     EXPECT_EQ(db.getChanges(), 1);
     Statement empty;
     EXPECT_TRUE(empty.getSQL().empty());
+}
+
+TEST(ConnectionTest, BlobBindingCopiesInputAndNullTextIsEmpty)
+{
+    Connection db(openDatabase4(":memory:"));
+    auto statement = db.prepare("SELECT ?, NULL");
+    char buffer[] = "abc";
+    statement.bind(1, BlobView(buffer, 3));
+    buffer[0] = 'z';
+    ASSERT_EQ(sqlite3_step(statement.GetStmt()), SQLITE_ROW);
+    EXPECT_EQ(Column(statement.GetStmt(), 0).getText(), "abc");
+    EXPECT_TRUE(Column(statement.GetStmt(), 1).getText().empty());
+    EXPECT_TRUE(Column(statement.GetStmt(), 2).getName().empty());
+}
+
+TEST(ConnectionTest, ExecuteStopsAtEmbeddedNull)
+{
+    Connection db(openDatabase4(":memory:"));
+    db.execute("CREATE TABLE t(i INTEGER)");
+    constexpr char sql[] = "\0INSERT INTO t VALUES(1)";
+    db.execute(std::string_view(sql, sizeof(sql) - 1));
+    EXPECT_EQ(db.getChanges(), 0);
 }
 
 TEST(ConnectionTest, ConnectionTest001)
