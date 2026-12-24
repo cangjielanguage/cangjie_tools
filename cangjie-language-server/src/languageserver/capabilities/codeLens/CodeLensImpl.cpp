@@ -26,24 +26,18 @@ void HandleClassTest(
     const Ptr<Decl> invocationDecl, ExecutableRange executableRange, const Ptr<const MacroExpandDecl> macroExpandDecl,
     const ArkAST &ast, std::vector<CodeLens> &result)
 {
-    Position startPosition = {
-        static_cast<unsigned int>(macroExpandDecl->begin.fileID),
-        macroExpandDecl->begin.line - 1,
-        macroExpandDecl->begin.column
-    };
+    Position startPosition = macroExpandDecl->begin;
     const auto classDecl = dynamic_cast<const ClassDecl*>(invocationDecl.get());
     if (!classDecl) {
         return;
     }
     executableRange.className = classDecl->identifier;
 
-    Position endPosition = {
-        static_cast<unsigned int>(classDecl->end.fileID),
-        classDecl->end.line - 1,
-        classDecl->end.column
-    };
+    Position endPosition = classDecl->end;
     PositionUTF8ToIDE(ast.tokens, startPosition, *macroExpandDecl);
     PositionUTF8ToIDE(ast.tokens, endPosition, *classDecl);
+    --startPosition.line;
+    --endPosition.line;
     executableRange.range = {startPosition, endPosition};
 
     HandleTestResult(result, TITLE_RUN, COMMAND_TEST_RUN, executableRange);
@@ -54,11 +48,7 @@ void HandleFuncTest(
     const Ptr<Decl> invocationDecl, ExecutableRange executableRange, const Ptr<const MacroExpandDecl> macroExpandDecl,
     const ArkAST &ast, std::vector<CodeLens> &result)
 {
-    Position startPosition = {
-        static_cast<unsigned int>(macroExpandDecl->begin.fileID),
-        macroExpandDecl->begin.line - 1,
-        macroExpandDecl->begin.column
-    };
+    Position startPosition = macroExpandDecl->begin;
     const auto funcDecl = dynamic_cast<const FuncDecl*>(invocationDecl.get());
     if (!funcDecl) {
         return;
@@ -73,13 +63,11 @@ void HandleFuncTest(
         }
     }
 
-    Position endPosition = {
-        static_cast<unsigned int>(funcDecl->end.fileID),
-        funcDecl->end.line - 1,
-        funcDecl->end.column
-    };
+    Position endPosition = funcDecl->end;
     PositionUTF8ToIDE(ast.tokens, startPosition, *macroExpandDecl);
     PositionUTF8ToIDE(ast.tokens, endPosition, *funcDecl);
+    --startPosition.line;
+    --endPosition.line;
     executableRange.range = {startPosition, endPosition};
 
     HandleTestResult(result, TITLE_RUN, COMMAND_TEST_RUN, executableRange);

@@ -209,7 +209,11 @@ TEST(SemanticHighlightImplTest, GetMemberAccess003) {
     std::vector<SemanticHighlightToken> result;
     std::vector<Cangjie::Token> tokens;
     GetMemberAccess(ma, result, tokens, nullptr);
-    ark::Range lr = {{1,2,5 - 1}, {1,2,5}};
+    ASSERT_EQ(result.size(), 1u);
+    const auto &range = result.front().range;
+    EXPECT_EQ(range.start.fileID, range.end.fileID);
+    EXPECT_EQ(range.start.line, range.end.line);
+    EXPECT_EQ(range.start.column + 1, range.end.column);
 }
 
 TEST(SemanticHighlightImplTest, GetMemberAccess004) {
