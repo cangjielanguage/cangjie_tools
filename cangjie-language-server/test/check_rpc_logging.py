@@ -67,13 +67,7 @@ def check(server, enabled, crash_reporting, link=None):
         dump = crash_dir / "crash.dump"
         messages = crash_dir / "messageInfo.txt"
         kernel = crash_dir / "kernelLog.txt"
-        # Windows vectored handlers can see the parser exception before it is caught.
-        if sys.platform == "win32" and crash_reporting and dump.exists():
-            assert b"stack[" in dump.read_bytes()
-            assert b"Received RPC bytes: " in messages.read_bytes()
-            assert kernel.is_file()
-        else:
-            assert not dump.exists() and not messages.exists() and not kernel.exists()
+        assert not dump.exists() and not messages.exists() and not kernel.exists()
         assert log.exists() == enabled
         if link:
             assert log.samefile(target)
@@ -104,30 +98,40 @@ def check_clean_exit(server):
         assert not (root / ".log").exists()
 
 
-def check_crash(server, sig, rotate):
+def check_crash(server, sig, rotate, negative=None, empty_path=False):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         reports = root / "reports"
         reports.mkdir()
         reports.chmod(0o750)
-        (root / ".log").symlink_to(reports, target_is_directory=True)
-        dump = reports / "crash.dump"
-        if rotate:
-            dump.write_bytes(b"old\n")
-        args = [server, "-V", f"--log-path={root}"]
+        log_dir = root / ".log"
+        if negative == "symlink":
+            log_dir.symlink_to(reports, target_is_directory=True)
+        elif negative is None and not empty_path:
+            log_dir.mkdir()
+            log_dir.chmod(0o750)
+        args = [server, "-V"]
+        if negative != "missing-log-path":
+            args.append("--log-path=" if empty_path else f"--log-path={root}")
         marker = b"PRIVATE_REQUEST_ID"
         body = b'{"jsonrpc":"2.0","id":"PRIVATE_REQUEST_ID","method":"textDocument/hover","params":{}}'
+        dump = log_dir / "crash.dump"
+        old_dump = log_dir / "old.dump"
+        old_mode = None
+        if negative is None and rotate:
+            dump.write_bytes(b"old\n")
         with subprocess.Popen(args, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
             try:
                 child.stdin.write(frame(body))
                 child.stdin.flush()
                 assert select.select([child.stdout], [], [], 20)[0], "LSP did not reply"
                 assert child.poll() is None
-                if rotate:
-                    dump.rename(reports / "old.dump")
+                if negative is None and rotate:
+                    dump.rename(old_dump)
+                    old_mode = stat.S_IMODE(old_dump.stat().st_mode)
                     dump.write_bytes(b"current\n")
                     dump.chmod(0o640)
-                else:
+                elif negative is None:
                     assert not dump.exists()
                 child.send_signal(sig)
                 assert child.wait(timeout=20) == 1
@@ -135,17 +139,32 @@ def check_crash(server, sig, rotate):
             finally:
                 if child.poll() is None:
                     child.kill()
+        if negative is not None:
+            assert stat.S_IMODE(reports.stat().st_mode) == 0o750
+            assert not any(reports.iterdir())
+            if negative == "symlink":
+                assert log_dir.is_symlink()
+            else:
+                assert not log_dir.exists()
+            for name in ("crash.dump", "messageInfo.txt", "kernelLog.txt"):
+                assert not list(root.rglob(name))
+            return
         data = dump.read_bytes()
         assert sig.name.encode() in data and b"stack[0]:" in data
         if rotate:
-            assert (reports / "old.dump").read_bytes() == b"old\n"
-            assert data.startswith(b"current\n") and stat.S_IMODE(dump.stat().st_mode) == 0o640
-        else:
-            check_creation_mode(dump)
-        assert stat.S_IMODE(reports.stat().st_mode) == 0o750
-        messages = (reports / "messageInfo.txt").read_bytes()
-        assert f"Received RPC bytes: {len(body)}".encode() in messages
-        assert marker not in data + messages + (reports / "kernelLog.txt").read_bytes()
+            assert old_dump.read_bytes() == b"old\n"
+            assert stat.S_IMODE(old_dump.stat().st_mode) == old_mode
+            assert data.startswith(b"current\n")
+        messages = log_dir / "messageInfo.txt"
+        kernel = log_dir / "kernelLog.txt"
+        for path in (dump, messages, kernel):
+            assert path.is_file()
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(log_dir.stat().st_mode) == 0o700
+        message_data = messages.read_bytes()
+        kernel_data = kernel.read_bytes()
+        assert f"Received RPC bytes: {len(body)}".encode() in message_data
+        assert marker not in data + message_data + kernel_data
 
 
 if __name__ == "__main__":
@@ -160,4 +179,9 @@ if __name__ == "__main__":
     if sys.platform.startswith("linux"):
         check_crash(binary, signal.SIGSEGV, False)
         check_crash(binary, signal.SIGABRT, True)
+        check_crash(binary, signal.SIGSEGV, False, empty_path=True)
+        check_crash(binary, signal.SIGABRT, False, empty_path=True)
+        for negative in ("symlink", "missing-log-path"):
+            check_crash(binary, signal.SIGSEGV, False, negative)
+            check_crash(binary, signal.SIGABRT, False, negative)
     print("RPC logging checks passed")
