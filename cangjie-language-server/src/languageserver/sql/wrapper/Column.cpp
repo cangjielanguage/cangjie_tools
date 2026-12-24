@@ -13,7 +13,11 @@ namespace sqldb {
 
 Column::Column(sqlite3_stmt *Stmt, int Index) noexcept : Stmt(Stmt), Index(Index) {}
 
-std::string_view Column::getName() const noexcept { return sqlite3_column_name(Stmt, Index); }
+std::string_view Column::getName() const noexcept
+{
+    const char *text = Stmt ? sqlite3_column_name(Stmt, Index) : nullptr;
+    return text ? std::string_view(text) : std::string_view{};
+}
 
 BlobView Column::getBlob() const noexcept
 {
@@ -23,8 +27,8 @@ BlobView Column::getBlob() const noexcept
 
 std::string_view Column::getText() const noexcept
 {
-    return {static_cast<const char *>(sqlite3_column_blob(Stmt, Index)),
-        static_cast<std::size_t>(sqlite3_column_bytes(Stmt, Index))};
+    const auto *text = static_cast<const char *>(sqlite3_column_blob(Stmt, Index));
+    return text ? std::string_view(text, sqlite3_column_bytes(Stmt, Index)) : std::string_view{};
 }
 
 std::int64_t Column::getInt64() const noexcept { return sqlite3_column_int64(Stmt, Index); }

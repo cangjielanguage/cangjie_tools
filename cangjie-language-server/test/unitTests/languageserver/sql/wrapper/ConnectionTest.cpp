@@ -17,6 +17,17 @@ sqlite3* openDatabase4(const std::string& path) {
     return db;
 }
 
+TEST(ConnectionTest, ExecuteSkipsEmptyStatements)
+{
+    Connection db(openDatabase4(":memory:"));
+    ASSERT_TRUE(db);
+    db.execute("CREATE TABLE t(i INTEGER); INSERT INTO t VALUES(1); -- trailing comment");
+    db.execute(" /* no statement */ ");
+    EXPECT_EQ(db.getChanges(), 1);
+    Statement empty;
+    EXPECT_TRUE(empty.getSQL().empty());
+}
+
 TEST(ConnectionTest, ConnectionTest001)
 {
     const std::string dbPath = "mydatabase.db";

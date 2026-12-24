@@ -103,11 +103,17 @@ void Connection::execute(std::string_view SQL)
             throw Exception(DB, "Failed to prepare statement \"" + std::string(innerSQL) + "\"");
 #endif
         }
-        innerSQL.remove_prefix(Tail - innerSQL.data());
+        if (!Tail || Tail == innerSQL.data()) {
+            innerSQL = {};
+        } else {
+            innerSQL.remove_prefix(Tail - innerSQL.data());
+        }
         return Statement(Stmt);
     };
     while (!SQL.empty()) {
-        Prepare(SQL).execute();
+        if (auto statement = Prepare(SQL)) {
+            statement.execute();
+        }
     }
 }
 

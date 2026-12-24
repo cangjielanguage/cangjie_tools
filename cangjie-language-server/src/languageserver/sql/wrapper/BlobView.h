@@ -101,7 +101,7 @@ private:
 
 template <>
 struct traits::Bind<BlobView> {
-    static int call(sqlite3_stmt *S, int I, BlobView V, sqlite3_destructor_type D = sqlite::Static)
+    static int call(sqlite3_stmt *S, int I, BlobView V, sqlite3_destructor_type D = sqlite::Transient)
     {
         return sqlite::bind_blob64(S, I, V.data(), V.size(), D);
     }

@@ -32,7 +32,11 @@ void Statement::swap(Statement &Other) noexcept { std::swap(Stmt, Other.Stmt); }
 
 Statement::operator bool() const noexcept { return Stmt != nullptr; }
 
-std::string_view Statement::getSQL() const noexcept { return sqlite3_sql(Stmt); }
+std::string_view Statement::getSQL() const noexcept
+{
+    const char *text = Stmt ? sqlite3_sql(Stmt) : nullptr;
+    return text ? std::string_view(text) : std::string_view{};
+}
 
 std::string Statement::getExpandedSQL() const
 {
