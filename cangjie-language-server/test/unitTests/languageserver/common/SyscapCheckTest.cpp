@@ -173,6 +173,27 @@ TEST_F(SyscapCheckTest, ParseJsonArrayTest003)
     ParseJsonArray(pos, input, value);
 }
 
+TEST_F(SyscapCheckTest, IgnoreIncompleteSyscapConfiguration)
+{
+    SeedExistingModules();
+    const auto before = SyscapCheck::module2SyscapsMap;
+    SyscapCheck check;
+    for (const std::string input : {"", "{}", "{1}", R"({"Modules":{"app":{}}})", R"({"a":["b)"}) {
+        check.ParseJsonFile(StringToVector(input));
+    }
+    EXPECT_EQ(SyscapCheck::module2SyscapsMap, before);
+}
+
+TEST_F(SyscapCheckTest, RejectExcessiveJsonDepth)
+{
+    std::string input = "{}";
+    for (size_t i = 0; i < MAX_JSON_DEPTH; ++i) {
+        input = R"({"child":)" + input + "}";
+    }
+    size_t pos = 0;
+    EXPECT_EQ(ParseJsonObject(pos, StringToVector(input)), nullptr);
+}
+
 TEST_F(SyscapCheckTest, ParseJsonObjectTest001)
 {
     std::string str = R"({
