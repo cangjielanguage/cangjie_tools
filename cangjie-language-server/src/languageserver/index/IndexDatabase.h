@@ -351,13 +351,14 @@ private:
 
         sqldb::Connection *operator->() { return &connection; }
 
-        sqldb::Statement &Use(std::string_view SQL, bool useCacheStmt = true);
+        sqldb::Statement &Use(std::string_view SQL);
+        sqldb::Statement Prepare(std::string_view sql) { return connection.prepare(sql); }
 
     private:
         sqldb::Connection connection;
         std::forward_list<sqldb::Statement> statementCache;
         using StatementLookupEntry = std::vector<sqldb::Statement *>;
-        std::map<const char *, StatementLookupEntry> statementLookup;
+        std::map<std::string, StatementLookupEntry> statementLookup;
     };
     std::mutex updateMutex;
     std::future<void> upgradeFuture;
