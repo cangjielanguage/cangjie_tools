@@ -838,12 +838,12 @@ bool ToJSON(const DocumentSymbol &item, nlohmann::json &result)
     result["selectionRange"]["start"]["character"] = item.selectionRange.start.column;
     result["selectionRange"]["end"]["line"] = item.selectionRange.end.line;
     result["selectionRange"]["end"]["character"] = item.selectionRange.end.column;
-    nlohmann::json children;
     for (const auto &child: item.children) {
-        if (!ToJSON(child, children)) {
+        nlohmann::json childJson;
+        if (!ToJSON(child, childJson)) {
             continue;
         }
-        result["children"].push_back(children);
+        result["children"].push_back(std::move(childJson));
     }
     return true;
 }
@@ -867,10 +867,8 @@ bool ToJSON(const CallHierarchyIncomingCall &iter, nlohmann::json &reply)
     (void) ToJSON(iter.from, reply["from"]);
     for (const auto &item: iter.fromRanges) {
         nlohmann::json range;
-        range["start"]["fileID"] = item.start.fileID;
         range["start"]["line"] = item.start.line;
         range["start"]["character"] = item.start.column;
-        range["end"]["fileID"] = item.end.fileID;
         range["end"]["line"] = item.end.line;
         range["end"]["character"] = item.end.column;
         reply["fromRanges"].push_back(range);

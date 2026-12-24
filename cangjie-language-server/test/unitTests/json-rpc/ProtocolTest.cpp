@@ -1008,6 +1008,27 @@ TEST_F(ProtocolTest, ToJSON_TextDocumentEdit_ValidInput) {
     EXPECT_EQ(reply["edits"][0]["newText"], "new content");
 }
 
+TEST_F(ProtocolTest, ToJSON_DocumentSymbol_IsolatesSiblingChildren)
+{
+    DocumentSymbol root{};
+    DocumentSymbol first{};
+    DocumentSymbol second{};
+    DocumentSymbol leaf{};
+    first.children.emplace_back().name = "alpha";
+    second.children.emplace_back().name = "beta";
+    root.children = {first, second, leaf};
+
+    json result;
+    ASSERT_TRUE(ToJSON(root, result));
+    const auto &children = result.at("children");
+    ASSERT_EQ(children.size(), 3u);
+    ASSERT_EQ(children[0].at("children").size(), 1u);
+    EXPECT_EQ(children[0].at("children")[0].at("name"), "alpha");
+    ASSERT_EQ(children[1].at("children").size(), 1u);
+    EXPECT_EQ(children[1].at("children")[0].at("name"), "beta");
+    EXPECT_FALSE(children[2].contains("children"));
+}
+
 // Test case for DocumentSymbol ToJSON
 TEST_F(ProtocolTest, ToJSON_DocumentSymbol_ValidInput) {
     DocumentSymbol item;
@@ -1126,10 +1147,10 @@ TEST_F(ProtocolTest, ToJSON_CallHierarchyIncomingCall_ValidInput) {
     EXPECT_TRUE(result);
     EXPECT_EQ(reply["from"]["name"], "callingFunction");
     ASSERT_EQ(reply["fromRanges"].size(), 1u);
-    EXPECT_EQ(reply["fromRanges"][0]["start"]["fileID"], 1);
+    EXPECT_FALSE(reply["fromRanges"][0]["start"].contains("fileID"));
     EXPECT_EQ(reply["fromRanges"][0]["start"]["line"], 10);
     EXPECT_EQ(reply["fromRanges"][0]["start"]["character"], 5);
-    EXPECT_EQ(reply["fromRanges"][0]["end"]["fileID"], 1);
+    EXPECT_FALSE(reply["fromRanges"][0]["end"].contains("fileID"));
     EXPECT_EQ(reply["fromRanges"][0]["end"]["line"], 10);
     EXPECT_EQ(reply["fromRanges"][0]["end"]["character"], 15);
 }
@@ -1793,8 +1814,8 @@ TEST_F(ProtocolTest, ToJSON_CallHierarchyIncomingCall_MultipleFromRanges) {
     EXPECT_TRUE(result);
     EXPECT_EQ(reply["from"]["name"], "caller");
     ASSERT_EQ(reply["fromRanges"].size(), 2u);
-    EXPECT_EQ(reply["fromRanges"][0]["start"]["fileID"], 1);
-    EXPECT_EQ(reply["fromRanges"][1]["start"]["fileID"], 2);
+    EXPECT_FALSE(reply["fromRanges"][0]["start"].contains("fileID"));
+    EXPECT_FALSE(reply["fromRanges"][1]["start"].contains("fileID"));
 }
 
 // Test case for ApplyWorkspaceEditParams ToJSON with empty changes
