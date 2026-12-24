@@ -135,8 +135,8 @@ void GetMemberAccess(
 
     Position fieldPos = mAccess->GetFieldPos();
     PositionUTF8ToIDE(tokens, fieldPos, *node);
-    Range fieldRange = {fieldPos, {fieldPos.line, fieldPos.column + static_cast<int>(
-                                                                      CountUnicodeCharacters(mAccess->field))}};
+    Range fieldRange = {fieldPos, fieldPos};
+    fieldRange.end.column += CountUnicodeCharacters(mAccess->field);
 
     if (mAccess->target != nullptr && mAccess->target->identifier == "init") {
         result.push_back({HighlightKind::CLASS_H, TransformFromChar2IDE(fieldRange)});

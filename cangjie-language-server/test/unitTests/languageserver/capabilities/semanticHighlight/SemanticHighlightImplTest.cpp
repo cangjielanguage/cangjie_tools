@@ -202,14 +202,21 @@ TEST(SemanticHighlightImplTest, GetMemberAccess002) {
 
 TEST(SemanticHighlightImplTest, GetMemberAccess003) {
     auto ma = Ptr<MemberAccess>(new MemberAccess());
-    ma->field = "f";
-    ma->end = {1,2,5};
+    ma->field = SrcIdentifier("f", {7, 2, 4}, {7, 2, 5}, false);
+    ma->end = {7, 2, 5};
     ma->target = Ptr<Decl>(new Decl());
     ma->target->identifier = "init";
     std::vector<SemanticHighlightToken> result;
     std::vector<Cangjie::Token> tokens;
     GetMemberAccess(ma, result, tokens, nullptr);
-    ark::Range lr = {{1,2,5 - 1}, {1,2,5}};
+    ASSERT_EQ(result.size(), 1u);
+    const auto &range = result.front().range;
+    EXPECT_EQ(range.start.fileID, 7u);
+    EXPECT_EQ(range.start.line, 1);
+    EXPECT_EQ(range.start.column, 3);
+    EXPECT_EQ(range.end.fileID, 7u);
+    EXPECT_EQ(range.end.line, 1);
+    EXPECT_EQ(range.end.column, 4);
 }
 
 TEST(SemanticHighlightImplTest, GetMemberAccess004) {
