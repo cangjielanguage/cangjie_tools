@@ -13,6 +13,37 @@ import cjpm.config.*
 // Package link argument builders shared by normal build, module combine, and project lto-combine.
 // Used from build.cj (getBuildArgs/getForcedLibArgs), test.cj, and lto-combine root linking.
 
+// On-demand linking for OHOS targets: wrap each link step's cangjie package /
+// binary-dependency library block with the --as-needed / --no-as-needed pair
+// below so unreferenced shared libraries drop out of DT_NEEDED; the pair closes
+// behind the block, keeping default semantics for C libraries, std/runtime,
+// user link-option values and the --whole-archive forced block. lto-combine
+// and non-OHOS targets are not wrapped; initializer-only libraries may be dropped.
+
+func wrapLinkAsNeeded(args: ArrayList<String>, compileTask: CompileTask): ArrayList<String> {
+    return wrapLinkAsNeeded(args, compileTask.target)
+}
+
+// Same wrap keyed by the target triple, for link steps without a CompileTask (cjpm test / bench).
+func wrapLinkAsNeeded(args: ArrayList<String>, target: String): ArrayList<String> {
+    if (args.isEmpty() || !isOhosTarget(target)) {
+        return args
+    }
+    let res = ArrayList<String>()
+    res.add("--link-options=--as-needed")
+    res.add(all: args)
+    res.add("--link-options=--no-as-needed")
+    return res
+}
+
+// OHOS = triple parses to OS.LINUX and Env.OHOS via the shared Triple/Env rules (config.cj); unparsable targets never match.
+func isOhosTarget(target: String): Bool {
+    return match (Triple.fromString(target)) {
+        case Ok(triple) => triple.os == OS.LINUX && triple.env == Env.OHOS
+        case Err(_) => false
+    }
+}
+
 // iosCombineBitcodeOnly: iOS static lto-combine root — no native-library fallback.
 func linkPackageImpl(libName: String, libPath: String, isLto: Bool, iosCombineBitcodeOnly: Bool): ArrayList<String> {
     let processedLibName = swapOrgName(libName)

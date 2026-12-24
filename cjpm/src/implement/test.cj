@@ -550,8 +550,10 @@ func getLinkList(res: ModuleResolve, fullName: String, requires: HashSet<String>
     testConfig: TestConfig): ArrayList<String> {
     let cLibNameList = HashSet<String>()
     let validCommand = ArrayList<String>()
-
-    validCommand.add(all: appendBinOptionForTest(res, requires, testConfig.isLto, testConfig.isCrossCompile))
+    // On-demand-linking scope for the tested package's library block; own options below stay outside the pair.
+    let pkgOptions = ArrayList<String>()
+    let ownOptions = ArrayList<String>()
+    pkgOptions.add(all: appendBinOptionForTest(res, requires, testConfig.isLto, testConfig.isCrossCompile))
 
     for (r in res.resolves) {
         if (!requires.contains(r.fullName) && r.fullName != fullName) {
@@ -562,23 +564,25 @@ func getLinkList(res: ModuleResolve, fullName: String, requires: HashSet<String>
         }
         cLibNameList.add(r.rootPkgName)
         if (r.fullName == fullName) {
-            validCommand.add(all: getTestConditionOption(testConfig.customizedOption, r.customizedOption))
+            ownOptions.add(all: getTestConditionOption(testConfig.customizedOption, r.customizedOption))
             if (!r.compileOption.isEmpty()) {
-                validCommand.add(all: extractOptionByString(r.compileOption))
+                ownOptions.add(all: extractOptionByString(r.compileOption))
             }
             if (!testConfig.globalConfig.overrideCompileOption.isEmpty()) {
-                validCommand.add(all: extractOptionByString(testConfig.globalConfig.overrideCompileOption))
+                ownOptions.add(all: extractOptionByString(testConfig.globalConfig.overrideCompileOption))
             }
-            validCommand.add(all: extractOptionByString(testConfig.profile.compileOption))
-            validCommand.add(all: appendLinkOption(r.linkOption))
+            ownOptions.add(all: extractOptionByString(testConfig.profile.compileOption))
+            ownOptions.add(all: appendLinkOption(r.linkOption))
             break
         }
         if (r.isPureTestPkg()) {
             continue
         }
         let libPath = Path(testConfig.globalConfig.targetDir).join(swapOrgName(r.rootPkgName)).toString()
-        validCommand.add(all: linkPackage(r.fullName, libPath, testConfig.isLto), at: 0)
+        pkgOptions.add(all: linkPackage(r.fullName, libPath, testConfig.isLto), at: 0)
     }
+    validCommand.add(all: wrapLinkAsNeeded(pkgOptions, getCompileTarget()))
+    validCommand.add(all: ownOptions)
 
     for (k in cLibNameList) {
         if (testConfig.globalConfig.cLibLinkMap.contains(k)) {

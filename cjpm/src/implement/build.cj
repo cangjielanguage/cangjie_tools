@@ -722,12 +722,15 @@ func getBuildArgs(compileTask: CompileTask, buildConfig: BuildConfig): ArrayList
         }
     }
 
-    res.add(all: allOptions)
+    // On-demand-linking scope on OHOS targets (see wrapLinkAsNeeded); the pair closes behind this block.
+    let pkgOptions = ArrayList<String>()
+    pkgOptions.add(all: allOptions)
     let (libPathOptions, binStdDeps) = getLinkOptionForBindep(selectBinDepMap(compileTask, buildConfig), linkSort,
         compileTask)
     let binOptions = ArrayList<String>()
     binOptions.add(all: libPathOptions, at: 0)
-    res.add(all: binOptions)
+    pkgOptions.add(all: binOptions)
+    res.add(all: wrapLinkAsNeeded(pkgOptions, compileTask))
     if (!(isIosModuleLtoCombineRootCompileTask(compileTask) && compileTask.outputType == Static)) {
         res.add(all: getMinimizedCLibLinkStr(getCLibLinkMap(compileTask, buildConfig), cLibNameList))
     }
