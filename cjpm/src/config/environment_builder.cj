@@ -155,6 +155,15 @@ public class EnvironmentBuilder {
                 }
             }
         }
+        // Only normalize library paths assembled by cjpm. Leave unrelated inherited variables alone.
+        if (operations.contains(LD_PATH) && let Some(paths) <- result.get(LD_PATH)) {
+            let entries = paths.split(SEPARATOR, removeEmpty: true)
+            if (entries.isEmpty()) {
+                result.remove(LD_PATH)
+            } else {
+                result[LD_PATH] = String.join(entries, delimiter: SEPARATOR)
+            }
+        }
         result
     }
 
