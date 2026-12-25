@@ -415,7 +415,7 @@ nlohmann::json GetServerCapabilities(int syncKind)
     serverCapabilities["renameProvider"]["prepareProvider"] = true;
     serverCapabilities["typeHierarchyProvider"] = true;
     serverCapabilities["callHierarchyProvider"] = true;
-    serverCapabilities["documentLinkProvider"]["resolveProvider"] = true;
+    serverCapabilities["documentLinkProvider"]["resolveProvider"] = false;
     serverCapabilities["completionProvider"]["resolveProvider"] = false;
     serverCapabilities["breakpointsProvider"] = true;
     if (!MessageHeaderEndOfLine::GetIsDeveco()) {
