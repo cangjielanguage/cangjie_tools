@@ -83,8 +83,8 @@ public class GitCli {
 
         // same as `git clone` but allows to fetch by commit hash
         let commands = [
-            "init", "remote add --no-tags origin ${url}",
-            "fetch --depth=1 -- origin ${hash}", "checkout --force ${hash} --"
+            ["init"], ["remote", "add", "--no-tags", "origin", url],
+            ["fetch", "--depth=1", "--", "origin", hash], ["checkout", "--force", hash, "--"]
         ]
         for (command in commands) {
             if (let Some(error) <- execAndGetError(command, env)) {
@@ -97,8 +97,8 @@ public class GitCli {
     }
 
     // Returns Some on failure.
-    func execAndGetError(command: String, env: EnvironmentBuilder): ?String {
-        let arguments = extractOptionByString(command)
+    func execAndGetError(command: Array<String>, env: EnvironmentBuilder): ?String {
+        let arguments = ArrayList<String>(command)
         let (success, outInfo, errInfo) = execWithOutput("git", arguments, envBuilder: env)
         if (success) {
             return Option.None
@@ -179,7 +179,7 @@ public func downloadGitDep(name: String, v: DepInfo): ?(String, String, Bool) {
     }
 
     let url = v.git ?? return None
-    if (!checkSafeUrl(url)) {
+    if (!checkGitSource(url)) {
         eprintln("Error: invalid remote url: '${url}'")
         return None
     }
