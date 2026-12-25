@@ -5,16 +5,14 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "Format/FormatCodeProcessor.h"
+#include "Directory.h"
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <regex>
-#include <set>
 #include <utility>
 #ifdef _WIN32
 #include <io.h>
@@ -131,177 +129,12 @@
 #include "Format/OptionContext.h"
 #include "Format/SimultaneousIterator.h"
 #include "Format/TomlParser.h"
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace Cangjie::Format {
 using namespace Cangjie;
 using namespace Cangjie::AST;
 
-#ifdef _WIN32
-static const std::string DELIMITER = "\\";
-#else
-static const std::string DELIMITER = "/";
-#endif
 static const int MAX_LINEBREAKS = 2;
-
-std::string PathJoin(const std::string& baseDir, const std::string& baseName)
-{
-    std::string lastChar(1, baseDir.at(baseDir.length() - 1));
-
-    if (lastChar == DELIMITER) {
-        return baseDir + baseName;
-    } else {
-        return baseDir + DELIMITER + baseName;
-    }
-}
-
-bool HasEnding(std::string const& fullString, std::string const& ending)
-{
-    if (fullString.length() >= ending.length()) {
-        return (fullString.compare(fullString.length() - ending.length(), ending.length(), ending) == 0);
-    }
-    return false;
-}
-
-namespace {
-#ifdef _WIN32
-constexpr size_t WINDOWS_FILE_ID_SIZE = 16;
-using DirectoryIdentity = std::pair<std::uint64_t, std::array<unsigned char, WINDOWS_FILE_ID_SIZE>>;
-
-std::optional<DirectoryIdentity> GetDirectoryIdentity(const std::string& path, DIR*)
-{
-#if _WIN32_WINNT >= 0x0602
-    HANDLE directory = CreateFileA(path.c_str(), FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (directory == INVALID_HANDLE_VALUE) {
-        return std::nullopt;
-    }
-    FILE_ID_INFO info {};
-    const bool queried = GetFileInformationByHandleEx(directory, FileIdInfo, &info, sizeof(info)) != 0;
-    (void)CloseHandle(directory);
-    if (!queried) {
-        return std::nullopt;
-    }
-    DirectoryIdentity identity {info.VolumeSerialNumber, {}};
-    static_assert(sizeof(info.FileId.Identifier) == WINDOWS_FILE_ID_SIZE, "Unexpected Windows file ID size");
-    std::copy_n(info.FileId.Identifier, identity.second.size(), identity.second.begin());
-    return identity;
-#else
-    (void)path;
-    return std::nullopt;
-#endif
-}
-#else
-using DirectoryIdentity = std::pair<dev_t, ino_t>;
-
-std::optional<DirectoryIdentity> GetDirectoryIdentity(const std::string&, DIR* directory)
-{
-    struct stat info {};
-    if (fstat(dirfd(directory), &info) != 0) {
-        return std::nullopt;
-    }
-    return DirectoryIdentity {info.st_dev, info.st_ino};
-}
-#endif
-
-bool EnterDirectoryBranch(const std::string& path, const std::optional<DirectoryIdentity>& identity,
-    std::set<DirectoryIdentity>& ancestors, bool& warnedAboutIdentity)
-{
-    if (identity && !ancestors.insert(*identity).second) {
-        Errorln("Directory link cycle detected at '" + path + "'. Skipping this branch.");
-        return false;
-    }
-    // Directory enumeration can succeed even when a stable identity is unavailable.
-    if (!identity && !warnedAboutIdentity) {
-        Warningln("Cannot identify source directory '" + path + "' and possibly others. "
-            "Continuing traversal with limited cycle detection.");
-        warnedAboutIdentity = true;
-    }
-    return true;
-}
-
-const dirent* ReadSourceDirectoryEntry(DIR* directory, const std::string& path, bool& traversed)
-{
-    // At the end of the directory stream, readdir leaves errno unchanged.
-    errno = 0;
-    const auto* entry = readdir(directory);
-    const int error = errno;
-    if (entry == nullptr && error != 0) {
-        Errorln("Cannot read source directory '" + path + "': " + std::strerror(error));
-        traversed = false;
-    }
-    return entry;
-}
-
-bool TraverseSourceDirectories(const std::string& path, std::map<std::string, std::string>& fileMap, int depth,
-    int maxDepth, std::set<DirectoryIdentity>& ancestors, bool& warnedAboutIdentity)
-{
-    if (depth >= maxDepth && maxDepth != MAX_RECURSION_DEPTH) {
-        return true;
-    }
-    const auto closeDirectory = [](DIR* directory) { (void)closedir(directory); };
-    std::unique_ptr<DIR, decltype(closeDirectory)> pd(opendir(path.c_str()), closeDirectory);
-    if (!pd) {
-        const int error = errno;
-        Errorln("Cannot open source directory '" + path + "': " + std::strerror(error));
-        return false;
-    }
-    // Track only the active branch so sibling aliases keep their own output paths.
-    const auto identity = GetDirectoryIdentity(path, pd.get());
-    if (!EnterDirectoryBranch(path, identity, ancestors, warnedAboutIdentity)) {
-        return false;
-    }
-
-    bool traversed = true;
-    const dirent* dir;
-    while ((dir = ReadSourceDirectoryEntry(pd.get(), path, traversed)) != nullptr) {
-        const std::string name = dir->d_name;
-        if (name == "." || name == "..") {
-            continue;
-        }
-
-        const auto entryPath = PathJoin(path, name);
-        struct stat statBuf {};
-        // Classify the resolved target only after a successful metadata lookup.
-        if (stat(entryPath.c_str(), &statBuf) != 0) {
-            const int error = errno;
-            Errorln("Cannot query source entry '" + entryPath + "': " + std::strerror(error));
-            traversed = false;
-            continue;
-        }
-        if (S_ISDIR(statBuf.st_mode)) {
-            if (!TraverseSourceDirectories(entryPath, fileMap, depth + 1, maxDepth, ancestors, warnedAboutIdentity)) {
-                traversed = false;
-            }
-        } else if (HasEnding(name, ".cj")) {
-            // The entry name determines the suffix. The resolved target determines the file type.
-            if (S_ISREG(statBuf.st_mode)) {
-                (void)fileMap.emplace(entryPath, name);
-            } else {
-                Warningln("Skipping non-regular source entry '" + entryPath + "'.");
-            }
-        }
-    }
-    if (identity) {
-        ancestors.erase(*identity);
-    }
-    return traversed;
-}
-} // namespace
-
-bool TraveDepthLimitedDirs(
-    const std::string& path, std::map<std::string, std::string>& fileMap, int depth, const int maxDepth)
-{
-    std::set<DirectoryIdentity> ancestors;
-    bool warnedAboutIdentity = false;
-    return TraverseSourceDirectories(path, fileMap, depth, maxDepth, ancestors, warnedAboutIdentity);
-}
 
 void RegisterNode(ASTToFormatSource& toSourceManager, FormattingOptions& options)
 {
@@ -848,8 +681,6 @@ std::optional<std::string> FormatText(const std::string& rawCode, const std::str
 }
 
 namespace {
-using FileStream = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
-
 std::optional<std::string> FormatFileText(const std::string& rawCode, const std::string& filepath, Region region)
 {
 #ifdef _WIN32
@@ -896,66 +727,21 @@ std::optional<std::string> ReadFormattedFile(std::FILE& input, const std::string
     return rawCode;
 }
 
-// The target can change after directory enumeration. Verify the opened handle before reading.
-bool VerifyDirectorySource(std::FILE& file, const std::string& filepath)
+bool WriteFormattedFile(FileStream file, const std::string& formatted, const std::string& filepath)
 {
-#ifdef _WIN32
-    const int descriptor = _fileno(&file);
-    const auto handle = descriptor >= 0 ? reinterpret_cast<HANDLE>(_get_osfhandle(descriptor)) : INVALID_HANDLE_VALUE;
-    BY_HANDLE_FILE_INFORMATION info {};
-    const bool regular = handle != INVALID_HANDLE_VALUE && GetFileType(handle) == FILE_TYPE_DISK &&
-        GetFileInformationByHandle(handle, &info) != 0 && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
-#else
-    struct stat info {};
-    const bool regular = fstat(fileno(&file), &info) == 0 && S_ISREG(info.st_mode);
-#endif
-    if (!regular) {
-        Errorln("Cannot confirm that directory input is a regular file: " + filepath);
-    }
-    return regular;
-}
-
-std::optional<std::string> FormatDirectoryFile(const std::string& filepath)
-{
-    FileStream input(std::fopen(filepath.c_str(), "rb"), &std::fclose);
-    if (!input) {
-        Errorln("Cannot open source file: " + filepath);
-        return std::nullopt;
-    }
-    if (!VerifyDirectorySource(*input, filepath)) {
-        return std::nullopt;
-    }
-    return ReadFormattedFile(*input, filepath, Region::wholeFile);
-}
-
-bool FormatFileInPlace(const std::string& filepath)
-{
-    // Open the existing target without truncating it. Reuse the handle to preserve links during writeback.
-    FileStream file(std::fopen(filepath.c_str(), "r+b"), &std::fclose);
-    if (!file) {
-        Errorln("Cannot open source file for in-place formatting: " + filepath);
-        return false;
-    }
-    if (!VerifyDirectorySource(*file, filepath)) {
-        return false;
-    }
-    auto formatted = ReadFormattedFile(*file, filepath, Region::wholeFile);
-    if (!formatted) {
-        return false;
-    }
-
+    // Never truncate the target before validating the handle and completing the read.
 #ifdef _WIN32
     using FileOffset = std::int64_t;
 #else
     using FileOffset = off_t;
 #endif
-    const auto length = formatted->size();
+    const auto length = formatted.size();
     if (length > static_cast<std::uintmax_t>(std::numeric_limits<FileOffset>::max())) {
         Errorln("Formatted source is too large to write: " + filepath);
         return false;
     }
     bool written = std::fseek(file.get(), 0, SEEK_SET) == 0 &&
-        std::fwrite(formatted->data(), 1, length, file.get()) == length && std::fflush(file.get()) == 0;
+        std::fwrite(formatted.data(), 1, length, file.get()) == length && std::fflush(file.get()) == 0;
     // Trim any old bytes past the new end only after flushing the replacement.
     if (written) {
 #ifdef _WIN32
@@ -970,6 +756,32 @@ bool FormatFileInPlace(const std::string& filepath)
     }
     return true;
 }
+
+bool ProcessSource(const Directory& input, const Directory& output, const std::string& filepath,
+    const std::string& relative, const std::string& outputPrefix)
+{
+    auto file = OpenDirectoryFile(input, relative, output ? FileAccess::READ : FileAccess::IN_PLACE);
+    if (!file) {
+        Errorln("Cannot safely open source file: " + filepath);
+        return false;
+    }
+    auto formatted = ReadFormattedFile(*file, filepath, Region::wholeFile);
+    if (!formatted) {
+        return false;
+    }
+    if (!output) {
+        return WriteFormattedFile(std::move(file), *formatted, filepath);
+    }
+    file.reset();
+    const auto target = outputPrefix + relative;
+    auto dest = OpenDirectoryFile(output, target, FileAccess::OUTPUT);
+    if (!dest) {
+        Errorln("Cannot safely open output file: " + target);
+        return false;
+    }
+    return WriteFormattedFile(std::move(dest), *formatted, target);
+}
+
 } // namespace
 
 std::optional<std::string> FormatFile(const std::string& filepath, Region regionToFormat)
@@ -982,27 +794,6 @@ std::optional<std::string> FormatFile(const std::string& filepath, Region region
     return ReadFormattedFile(*input, filepath, regionToFormat);
 }
 
-std::string GetTargetName(
-    const std::string& file, const std::string& fileName, const std::string& fmtDirPath, const std::string& outPath)
-{
-    std::string outPathRel, targetName;
-    if (!outPath.empty()) {
-        std::string relPathNotFName = file.substr(0, file.size() - fileName.size());
-        auto relPath = FileUtil::GetRelativePath(fmtDirPath, relPathNotFName) | FileUtil::IdenticalFunc;
-        outPathRel = outPath + DELIMITER + relPath;
-        int creatRel = 0;
-        if (!FileUtil::IsDir(outPathRel)) {
-            creatRel = FileUtil::CreateDirs(outPathRel);
-        }
-        if (creatRel != -1) {
-            targetName = outPath + DELIMITER + relPath + fileName;
-        }
-    } else {
-        targetName = file;
-    }
-    return targetName;
-}
-
 int FmtDir(const std::string& fmtDirPath, const std::string& dirOutputPath)
 {
     std::regex reg = std::regex("[*|;&$><`?!\\n]+");
@@ -1010,36 +801,35 @@ int FmtDir(const std::string& fmtDirPath, const std::string& dirOutputPath)
         Errorln("The path cannot contain invalid characters: *|;&$><`?!");
         return ERR;
     }
-    auto absDirPath = FileUtil::GetAbsPath(fmtDirPath) | FileUtil::IdenticalFunc;
-    std::map<std::string, std::string> filesMap;
-    // Preserve traversal errors in the final status while processing the collected files.
-    int result = TraveDepthLimitedDirs(absDirPath, filesMap, DEPTH_OF_RECURSION, MAX_RECURSION_DEPTH) ? OK : ERR;
-    for (const auto& file : filesMap) {
-        if (dirOutputPath.empty()) {
-            if (!FormatFileInPlace(file.first)) {
-                result = ERR;
-            }
-            continue;
+    auto input = OpenRoot(fmtDirPath, false);
+    if (!input) {
+        Errorln("Cannot safely open source directory: " + fmtDirPath + ". Check permissions and avoid linked paths.");
+        return ERR;
+    }
+    // Use the display path only for diagnostics and the output folder name, never to reopen input.
+    const auto base = FileUtil::GetAbsPath(fmtDirPath);
+    if (!base) {
+        Errorln("Cannot resolve source directory: " + fmtDirPath);
+        return ERR;
+    }
+    std::vector<std::string> files;
+    if (!CollectSources(input, files)) {
+        return ERR;
+    }
+    Directory output;
+    if (!dirOutputPath.empty() && !files.empty()) {
+        output = OpenRoot(dirOutputPath, true);
+        if (!output) {
+            Errorln("Create target file error. Check permissions and avoid linked paths: " + dirOutputPath);
+            return ERR;
         }
-        auto sourceFormat = FormatDirectoryFile(file.first);
-        if (!sourceFormat) {
+    }
+    const auto outputPrefix = output ? FileUtil::GetFileName(*base) + "/" : "";
+    int result = OK;
+    for (const auto& file : files) {
+        if (!ProcessSource(input, output, FileUtil::JoinPath(*base, file), file, outputPrefix)) {
             result = ERR;
-            continue;
         }
-        /* Obtain the output file path based on the output path and retain the source file directory structure. */
-        auto targetName = GetTargetName(file.first, file.second, absDirPath, dirOutputPath);
-        if (targetName.empty()) {
-            Errorln("Create target file error.");
-            return ERR;
-        }
-        std::ofstream outStream(targetName, std::ios::out | std::ofstream::binary);
-        if (!outStream) {
-            Errorln("Create target file error.");
-            return ERR;
-        }
-        auto length = sourceFormat->size();
-        (void)outStream.write(sourceFormat->data(), static_cast<long>(length));
-        outStream.close();
     }
     return result;
 }

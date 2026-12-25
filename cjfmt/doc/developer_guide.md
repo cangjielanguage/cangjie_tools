@@ -197,6 +197,10 @@ cjfmt -f ../../../test/uilang/Thread.cj -o ../../../test/formated/Thread.cj
 
 `cjfmt -d`
 
+Directory mode formats only regular `.cj` files. It warns and skips symbolic links, Windows reparse points (including junctions), and special files during scanning. Input and output directory paths and output files must not traverse links. If a source or output file has multiple hard links, cjfmt rejects that file and returns a nonzero exit code. On Windows, use local drive paths or relative paths. On macOS, use `/private/tmp` if `/tmp` is a symbolic link.
+
+The scan allows up to 128 directory levels below the input root and 1,000,000 entries in total. Exceeding either limit stops the scan with an error before any files are written.
+
 - Format all Cangjie source files in specified directory:
 
 ```shell

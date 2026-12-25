@@ -13,23 +13,15 @@
 #include "cangjie/Parse/Parser.h"
 #include "cangjie/Utils/FileUtil.h"
 
-#include <dirent.h>
 #include <cstddef>
 #include <fstream>
 #include <istream>
-#include <map>
 #include <optional>
 #include <string>
-#include <sys/stat.h>
 #include <vector>
 namespace Cangjie::Format {
 constexpr int OK = 0;
 constexpr int ERR = 1;
-const int DEPTH_OF_RECURSION = 0;
-/* Sets the maximum recursion depth.The value -1 indicates that the recursion depth is not limited.It will be used as a
- * configuration option later. */
-const int MAX_RECURSION_DEPTH = -1;
-
 struct ByteRange {
     // UTF-8 byte offsets in the half-open interval [start, end).
     size_t start{};
@@ -59,10 +51,5 @@ std::optional<std::string> FormatText(const std::string& rawCode, const std::str
 // An input I/O error returns nullopt.
 std::optional<std::string> FormatFile(const std::string& filepath, Region regionToFormat);
 bool HasEnding(std::string const& fullString, std::string const& ending);
-bool TraveDepthLimitedDirs(
-    const std::string& path, std::map<std::string, std::string>& fileMap, int depth, const int maxDepth);
-std::string GetTargetName(
-    const std::string& file, const std::string& fileName, const std::string& fmtDirPath, const std::string& outPath);
-std::string PathJoin(const std::string& baseDir, const std::string& baseName);
 } // namespace Cangjie::Format
 #endif // CJFMT_FORMATCODEPROCESSOR_H
