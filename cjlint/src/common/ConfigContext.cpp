@@ -5,6 +5,7 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "common/ConfigContext.h"
+#include "common/CommonFunc.h"
 #include "cangjie/Utils/FileUtil.h"
 #include "checker/Checker.h"
 
@@ -40,7 +41,7 @@ void ConfigContext::SetModulesDir(const std::string moduleFileDirInput)
 
 void ConfigContext::AddExcludeList(const std::string excludeFile)
 {
-    if (excludeFile.rfind(DEFAULT_EXCLUSION_FORMAT) == excludeFile.size() - DEFAULT_EXCLUSION_FORMAT.size()) {
+    if (CommonFunc::HasEnding(excludeFile, DEFAULT_EXCLUSION_FORMAT)) {
         // config file
         auto absConfigDir = FileUtil::GetAbsPath(FileUtil::JoinPath(this->srcFileDir[0], excludeFile));
         if (!absConfigDir.has_value() || FileUtil::IsDir(absConfigDir.value())) {
