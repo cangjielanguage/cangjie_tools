@@ -234,8 +234,8 @@ int OpenRegular(const Directory& dir, const std::string& name, int flags)
 {
     flags |= O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY;
     // A regular entry may have changed since enumeration. Check the same descriptor used for I/O.
-    constexpr mode_t FILE_MODE = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
-    const int fd = openat(dir->fd, name.c_str(), flags, FILE_MODE);
+    constexpr mode_t fileMode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+    const int fd = openat(dir->fd, name.c_str(), flags, fileMode);
     if (fd < 0) {
         return -1;
     }
@@ -327,7 +327,8 @@ Directory OpenRoot(const std::string& path, bool create)
     constexpr size_t DRIVE_ROOT_LENGTH = 3;
     std::wstring full(MAX_WINDOWS_PATH, L'\0');
     DWORD size = wide ? GetFullPathNameW(wide->c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr) : 0;
-    if (size < DRIVE_ROOT_LENGTH || size >= full.size() || full[1] != L':' || full[2] != L'\\') {
+    if (size < DRIVE_ROOT_LENGTH || size >= full.size() || full[1] != L':' ||
+        full[DRIVE_ROOT_LENGTH - 1] != L'\\') {
         return {};
     }
     HANDLE handle = CreateFileW(full.substr(0, DRIVE_ROOT_LENGTH).c_str(), DIRECTORY_ACCESS, SHARE,
