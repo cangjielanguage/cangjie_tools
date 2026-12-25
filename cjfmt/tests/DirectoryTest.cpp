@@ -26,7 +26,8 @@ int main()
 {
     char work[] = "cjfmt-test-XXXXXX";
     Check(mkdtemp(work) && chdir(work) == 0, "create workspace");
-    Check(mkdir("src", 0700) == 0 && mkdir("src/sub", 0700) == 0 && mkdir("outside", 0700) == 0, "mkdir");
+    Check(mkdir("src", S_IRWXU) == 0 && mkdir("src/sub", S_IRWXU) == 0 &&
+        mkdir("outside", S_IRWXU) == 0, "mkdir");
     constexpr auto file = "src/sub/a.cj";
     std::ofstream(file) << "inside";
     std::ofstream("outside/a.cj") << "outside";
@@ -35,14 +36,14 @@ int main()
     Check(root && CollectSources(root, files) && files == std::vector<std::string>{"sub/a.cj"}, "scan");
 
     if (geteuid() != 0) {
-        Check(chmod("src/sub", 0100) == 0, "deny enumeration");
+        Check(chmod("src/sub", S_IXUSR) == 0, "deny enumeration");
         std::vector<std::string> partial;
         Check(!CollectSources(root, partial), "unreadable subtree");
-        Check(chmod("src/sub", 0700) == 0, "restore permissions");
+        Check(chmod("src/sub", S_IRWXU) == 0, "restore permissions");
     }
 
     // Change one entry after enumeration, without a timing-dependent race.
-    auto reject = [&](const char* step) {
+    auto reject = [&root, &files](const char* step) {
         for (auto mode : {FileAccess::READ, FileAccess::IN_PLACE, FileAccess::OUTPUT}) {
             Check(!OpenDirectoryFile(root, files.front(), mode), step);
         }
@@ -50,7 +51,7 @@ int main()
     Check(rename("src/sub", "saved") == 0 && symlink("../outside", "src/sub") == 0, "replace directory");
     reject("linked parent");
     Check(unlink("src/sub") == 0 && rename("saved", "src/sub") == 0, "restore directory");
-    Check(unlink(file) == 0 && mkfifo(file, 0600) == 0, "create pipe");
+    Check(unlink(file) == 0 && mkfifo(file, S_IRUSR | S_IWUSR) == 0, "create pipe");
     reject("pipe");
     Check(unlink(file) == 0 && symlink("../../outside/a.cj", file) == 0, "create symlink");
     reject("symlink");

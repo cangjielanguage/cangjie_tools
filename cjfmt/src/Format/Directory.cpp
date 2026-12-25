@@ -4,11 +4,6 @@
 //
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
-// Expose FILE_ID_INFO in SDK headers even when the toolchain defaults to Windows 7.
-#if defined(_WIN32) && (!defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0602)
-#undef _WIN32_WINNT
-#define _WIN32_WINNT 0x0602
-#endif
 #include "Directory.h"
 #include "cangjie/Basic/Print.h"
 #include <algorithm>
@@ -187,7 +182,7 @@ Directory OpenSubdir(const Directory& parent, const std::string& name, bool crea
 {
     int fd = openat(parent->fd, name.c_str(), DIRECTORY_FLAGS);
     if (fd < 0 && create && errno == ENOENT) {
-        if (mkdirat(parent->fd, name.c_str(), 0777) != 0 && errno != EEXIST) {
+        if (mkdirat(parent->fd, name.c_str(), S_IRWXU | S_IRWXG | S_IRWXO) != 0 && errno != EEXIST) {
             return {};
         }
         fd = openat(parent->fd, name.c_str(), DIRECTORY_FLAGS);
@@ -217,12 +212,8 @@ template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, 
         close(fd);
         return false;
     }
-    for (;;) {
-        errno = 0;
-        const auto* item = readdir(stream.get());
-        if (!item) {
-            return errno == 0;
-        }
+    errno = 0;
+    while (const auto* item = readdir(stream.get())) {
         struct stat info {};
         if (fstatat(dir->fd, item->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
             const std::error_code error(errno, std::generic_category());
@@ -234,14 +225,17 @@ template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, 
         if (!visit(item->d_name, type)) {
             return false;
         }
+        errno = 0;
     }
+    return errno == 0;
 }
 
 int OpenRegular(const Directory& dir, const std::string& name, int flags)
 {
     flags |= O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY;
     // A regular entry may have changed since enumeration. Check the same descriptor used for I/O.
-    const int fd = openat(dir->fd, name.c_str(), flags, 0666);
+    constexpr mode_t FILE_MODE = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+    const int fd = openat(dir->fd, name.c_str(), flags, FILE_MODE);
     if (fd < 0) {
         return -1;
     }
@@ -278,7 +272,7 @@ Directory OpenPrefix(const Directory& root, const std::string& path, bool create
     if (!root || path.empty()) {
         return root;
     }
-    if (path.front() == '/' || path.back() != '/' || path.compare(0, 3, "../") == 0 ||
+    if (path.front() == '/' || path.back() != '/' || path.rfind("../", 0) == 0 ||
         path.find("/../") != std::string::npos) {
         return {};
     }
@@ -306,17 +300,18 @@ Directory OpenPrefix(const Directory& root, const std::string& path, bool create
 Directory OpenUnvisitedDirectory(const Directory& root, const std::string& path, std::set<Identity>& visited)
 {
     auto dir = OpenPrefix(root, path, false);
-    const auto* name = path.empty() ? "." : path.c_str();
+    const char* error = nullptr;
     Identity id {};
     if (!dir) {
-        Errorln("Cannot open source directory: ", name);
+        error = "Cannot open source directory: ";
     } else if (!Identify(dir, id)) {
-        Errorln("Cannot determine directory identity: ", name);
+        error = "Cannot determine directory identity: ";
     } else if (!visited.insert(id).second) {
-        Errorln("Directory already visited: ", name);
+        error = "Directory already visited: ";
     } else {
         return dir;
     }
+    Errorln(error, path.empty() ? "." : path);
     return {};
 }
 } // namespace
@@ -329,19 +324,20 @@ Directory OpenRoot(const std::string& path, bool create)
 #ifdef _WIN32
     auto wide = StringConvertor::StringToWString(path);
     constexpr size_t MAX_WINDOWS_PATH = 32768;
+    constexpr size_t DRIVE_ROOT_LENGTH = 3;
     std::wstring full(MAX_WINDOWS_PATH, L'\0');
     DWORD size = wide ? GetFullPathNameW(wide->c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr) : 0;
-    if (size < 3 || size >= full.size() || full[1] != L':' || full[2] != L'\\') {
+    if (size < DRIVE_ROOT_LENGTH || size >= full.size() || full[1] != L':' || full[2] != L'\\') {
         return {};
     }
-    HANDLE handle = CreateFileW(full.substr(0, 3).c_str(), DIRECTORY_ACCESS, SHARE,
+    HANDLE handle = CreateFileW(full.substr(0, DRIVE_ROOT_LENGTH).c_str(), DIRECTORY_ACCESS, SHARE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return {};
     }
     Directory root(handle, CloseHandle);
-    auto relative = ToUtf8(full.data() + 3, static_cast<int>(size - 3));
-    if (size > 3 && relative.empty()) {
+    auto relative = ToUtf8(full.data() + DRIVE_ROOT_LENGTH, static_cast<int>(size - DRIVE_ROOT_LENGTH));
+    if (size > DRIVE_ROOT_LENGTH && relative.empty()) {
         return {};
     }
     std::replace(relative.begin(), relative.end(), '\\', '/');
@@ -362,7 +358,8 @@ bool CollectSources(const Directory& root, std::vector<std::string>& files)
     size_t depth = 0;
     std::string scanError = "Cannot read source directory: ";
     std::string entryError;
-    auto collect = [&](const std::string& name, Entry type) {
+    auto collect = [&remaining, &depth, &scanError, &pending, &path, &files](
+        const std::string& name, Entry type) {
         if (name == "." || name == "..") {
             return true;
         }
