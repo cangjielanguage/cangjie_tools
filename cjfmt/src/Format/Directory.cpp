@@ -49,10 +49,12 @@ namespace {
 constexpr size_t MAX_DEPTH = 128;
 constexpr size_t MAX_ENTRIES = 1000000;
 enum class Entry { DIRECTORY, SOURCE, SKIP };
+enum class DirectoryMode { TRAVERSE, SCAN, OUTPUT };
 
 #ifdef _WIN32
 using Identity = std::pair<ULONGLONG, std::array<BYTE, sizeof(FILE_ID_128)>>;
 constexpr DWORD DIRECTORY_ACCESS = FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+constexpr DWORD SCAN_ACCESS = DIRECTORY_ACCESS | FILE_LIST_DIRECTORY;
 constexpr DWORD SHARE = FILE_SHARE_READ | FILE_SHARE_WRITE;
 
 // Open exactly one name relative to a held directory. Never truncate before inspecting the handle.
@@ -83,9 +85,10 @@ HANDLE OpenChild(const Directory& parent, const std::string& name, ULONG type, A
     return handle;
 }
 
-Directory OpenSubdir(const Directory& parent, const std::string& name, bool create)
+Directory OpenSubdir(const Directory& parent, const std::string& name, DirectoryMode mode)
 {
-    HANDLE handle = OpenChild(parent, name, FILE_DIRECTORY_FILE, DIRECTORY_ACCESS, create);
+    const auto access = mode == DirectoryMode::SCAN ? SCAN_ACCESS : DIRECTORY_ACCESS;
+    HANDLE handle = OpenChild(parent, name, FILE_DIRECTORY_FILE, access, mode == DirectoryMode::OUTPUT);
     return handle ? Directory(handle, CloseHandle) : Directory {};
 }
 
@@ -111,24 +114,24 @@ std::string ToUtf8(const WCHAR* name, int length)
     return result;
 }
 
-template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, std::string&)
+template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, std::string& entryError)
 {
-    HANDLE handle = ReOpenFile(dir.get(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, SHARE,
-        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
-    if (handle == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    Directory listing(handle, CloseHandle);
     constexpr size_t BUFFER_SIZE = 16384;
     alignas(FILE_ID_BOTH_DIR_INFO) unsigned char buffer[BUFFER_SIZE];
-    while (GetFileInformationByHandleEx(listing.get(), FileIdBothDirectoryInfo, buffer, sizeof(buffer))) {
+    auto query = FileIdBothDirectoryRestartInfo;
+    while (GetFileInformationByHandleEx(dir.get(), query, buffer, sizeof(buffer))) {
+        query = FileIdBothDirectoryInfo;
         auto* item = reinterpret_cast<FILE_ID_BOTH_DIR_INFO*>(buffer);
         for (;;) {
             const auto flags = item->FileAttributes;
             const auto type = (flags & FILE_ATTRIBUTE_REPARSE_POINT) ? Entry::SKIP :
                 ((flags & FILE_ATTRIBUTE_DIRECTORY) ? Entry::DIRECTORY : Entry::SOURCE);
             auto name = ToUtf8(item->FileName, static_cast<int>(item->FileNameLength / sizeof(WCHAR)));
-            if (name.empty() || !visit(name, type)) {
+            if (name.empty()) {
+                entryError = "Cannot convert directory entry name to UTF-8";
+                return false;
+            }
+            if (!visit(name, type)) {
                 return false;
             }
             if (!item->NextEntryOffset) {
@@ -137,7 +140,12 @@ template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, 
             item = reinterpret_cast<FILE_ID_BOTH_DIR_INFO*>(reinterpret_cast<BYTE*>(item) + item->NextEntryOffset);
         }
     }
-    return GetLastError() == ERROR_NO_MORE_FILES;
+    const auto error = GetLastError();
+    if (error == ERROR_NO_MORE_FILES) {
+        return true;
+    }
+    entryError = "GetFileInformationByHandleEx failed with Windows error " + std::to_string(error);
+    return false;
 }
 
 int OpenRegular(const Directory& dir, const std::string& name, int flags)
@@ -178,10 +186,10 @@ Directory OwnDirectory(int fd)
     return fd < 0 ? nullptr : std::make_shared<DirectoryFd>(fd);
 }
 
-Directory OpenSubdir(const Directory& parent, const std::string& name, bool create)
+Directory OpenSubdir(const Directory& parent, const std::string& name, DirectoryMode mode)
 {
     int fd = openat(parent->fd, name.c_str(), DIRECTORY_FLAGS);
-    if (fd < 0 && create && errno == ENOENT) {
+    if (fd < 0 && mode == DirectoryMode::OUTPUT && errno == ENOENT) {
         if (mkdirat(parent->fd, name.c_str(), S_IRWXU | S_IRWXG | S_IRWXO) != 0 && errno != EEXIST) {
             return {};
         }
@@ -249,14 +257,17 @@ int OpenRegular(const Directory& dir, const std::string& name, int flags)
 #endif
 
 // Only the root and current directory are retained, even for deeply nested inputs.
-Directory Walk(Directory dir, const std::string& path, bool create)
+Directory Walk(Directory dir, const std::string& path, DirectoryMode mode)
 {
     size_t start = 0;
+    const auto last = path.find_last_not_of('/');
     while (dir && start < path.size()) {
         const auto end = path.find('/', start);
         const auto name = path.substr(start, end - start);
         if (!name.empty() && name != ".") {
-            dir = OpenSubdir(dir, name, create && name != "..");
+            // Only the directory being enumerated needs list access.
+            const bool traverse = name == ".." || (mode == DirectoryMode::SCAN && end < last);
+            dir = OpenSubdir(dir, name, traverse ? DirectoryMode::TRAVERSE : mode);
         }
         if (end == std::string::npos) {
             break;
@@ -267,7 +278,7 @@ Directory Walk(Directory dir, const std::string& path, bool create)
 }
 
 // Collected prefixes always end with '/'. Only user-supplied roots may contain '..'.
-Directory OpenPrefix(const Directory& root, const std::string& path, bool create)
+Directory OpenPrefix(const Directory& root, const std::string& path, DirectoryMode mode)
 {
     if (!root || path.empty()) {
         return root;
@@ -294,12 +305,12 @@ Directory OpenPrefix(const Directory& root, const std::string& path, bool create
     }
 #endif
     // Older kernels, long paths and missing output directories still get one no-follow open per component.
-    return Walk(root, path, create);
+    return Walk(root, path, mode);
 }
 
 Directory OpenUnvisitedDirectory(const Directory& root, const std::string& path, std::set<Identity>& visited)
 {
-    auto dir = OpenPrefix(root, path, false);
+    auto dir = OpenPrefix(root, path, DirectoryMode::SCAN);
     const char* error = nullptr;
     Identity id {};
     if (!dir) {
@@ -321,6 +332,7 @@ Directory OpenRoot(const std::string& path, bool create)
     if (path.empty()) {
         return {};
     }
+    const auto mode = create ? DirectoryMode::OUTPUT : DirectoryMode::SCAN;
 #ifdef _WIN32
     auto wide = StringConvertor::StringToWString(path);
     constexpr size_t MAX_WINDOWS_PATH = 32768;
@@ -331,7 +343,8 @@ Directory OpenRoot(const std::string& path, bool create)
         full[DRIVE_ROOT_LENGTH - 1] != L'\\') {
         return {};
     }
-    HANDLE handle = CreateFileW(full.substr(0, DRIVE_ROOT_LENGTH).c_str(), DIRECTORY_ACCESS, SHARE,
+    const auto access = !create && size == DRIVE_ROOT_LENGTH ? SCAN_ACCESS : DIRECTORY_ACCESS;
+    HANDLE handle = CreateFileW(full.substr(0, DRIVE_ROOT_LENGTH).c_str(), access, SHARE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return {};
@@ -342,10 +355,10 @@ Directory OpenRoot(const std::string& path, bool create)
         return {};
     }
     std::replace(relative.begin(), relative.end(), '\\', '/');
-    return Walk(root, relative, create);
+    return Walk(root, relative, mode);
 #else
     auto root = OwnDirectory(open(path.front() == '/' ? "/" : ".", DIRECTORY_FLAGS));
-    return Walk(root, path, create);
+    return Walk(root, path, mode);
 #endif
 }
 
@@ -404,7 +417,8 @@ FileStream OpenDirectoryFile(const Directory& root, const std::string& relative,
     const auto slash = relative.rfind('/');
     const auto start = slash == std::string::npos ? 0 : slash + 1;
     const bool output = access == FileAccess::OUTPUT;
-    auto dir = OpenPrefix(root, relative.substr(0, start), output);
+    const auto dirMode = output ? DirectoryMode::OUTPUT : DirectoryMode::TRAVERSE;
+    auto dir = OpenPrefix(root, relative.substr(0, start), dirMode);
     const auto [flags, mode] = output ? std::pair{O_WRONLY | O_CREAT, "wb"} :
         (access == FileAccess::READ ? std::pair{O_RDONLY, "rb"} : std::pair{O_RDWR, "r+b"});
     const int fd = dir ? OpenRegular(dir, relative.substr(start), flags) : -1;
