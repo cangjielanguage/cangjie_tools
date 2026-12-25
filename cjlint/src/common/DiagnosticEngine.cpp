@@ -8,7 +8,11 @@
 #include "common/CommonFunc.h"
 
 #include <fstream>
+#include <iterator>
+#include <set>
 #include <string>
+#include <string_view>
+#include <tuple>
 #ifdef _WIN32
 #include <windows.h>
 #include "cangjie/Basic/StringConvertor.h"
@@ -111,6 +115,40 @@ std::string CodeCheckDiagnostic::ToCsvValue() const
     return csvValue;
 }
 
+static auto DiagnosticPosition(const Position& pos)
+{
+    return std::tie(pos.fileID, pos.line, pos.column);
+}
+
+static void PrepareDiagnostics(std::list<CodeCheckDiagnostic>& diagnostics)
+{
+    // Stable sorting keeps newer messages first at each position.
+    diagnostics.sort([](const auto& lhs, const auto& rhs) {
+        if (lhs.start.IsZero() || rhs.start.IsZero()) {
+            return !rhs.start.IsZero();
+        }
+        return DiagnosticPosition(lhs.start) < DiagnosticPosition(rhs.start);
+    });
+
+    // Walk backwards to retain the first occurrence of each message.
+    std::set<std::string_view> messages;
+    auto it = diagnostics.end();
+    while (it != diagnostics.begin()) {
+        auto current = std::prev(it);
+        if (current->start.IsZero()) {
+            break;
+        }
+        if (it == diagnostics.end() || DiagnosticPosition(it->start) != DiagnosticPosition(current->start)) {
+            messages.clear();
+        }
+        if (messages.emplace(current->diagMessage).second) {
+            it = current;
+        } else {
+            diagnostics.erase(current);
+        }
+    }
+}
+
 CodeCheckDiagnosticEngine::~CodeCheckDiagnosticEngine()
 {
 #ifndef CANGJIE_ENABLE_GCOV
@@ -121,6 +159,7 @@ CodeCheckDiagnosticEngine::~CodeCheckDiagnosticEngine()
                 (void)DiagnosticToFile();
             }
         } else {
+            PrepareDiagnostics(diagnosticList);
             for (auto& diag : diagnosticList) {
                 DiagnosticPrint(diag);
             }
@@ -134,21 +173,20 @@ CodeCheckDiagnosticEngine::~CodeCheckDiagnosticEngine()
 
 std::string CodeCheckDiagnosticEngine::ConvertDiagListToJsonString()
 {
-    nlohmann::ordered_json jsonArray = nlohmann::ordered_json::array();
-    for (auto it = diagnosticList.begin(); it != diagnosticList.end(); ++it) {
-        jsonArray.emplace_back(it->ToJsonValue());
-    }
-    std::string res;
 #ifndef CANGJIE_ENABLE_GCOV
     try {
 #endif
-        res = jsonArray.dump(JSON_INDENT,  ' ', false, nlohmann::json::error_handler_t::ignore);
+        auto jsonArray = nlohmann::ordered_json::array();
+        for (const auto& diag : diagnosticList) {
+            jsonArray.emplace_back(diag.ToJsonValue());
+        }
+        return jsonArray.dump(JSON_INDENT, ' ', false, nlohmann::json::error_handler_t::ignore);
 #ifndef CANGJIE_ENABLE_GCOV
     } catch (const std::exception& e) {
         std::cerr << "Failed to generate json file: " << e.what() << std::endl;
+        return {};
     }
 #endif
-    return res;
 }
 
 std::string CodeCheckDiagnosticEngine::ConvertDiagListToCsvString()
@@ -175,19 +213,20 @@ bool CodeCheckDiagnosticEngine::DiagnosticToFile()
     }
     std::string extension = "." + format;
     std::string targetName = CommonFunc::HasEnding(reportFile, extension) ? reportFile : reportFile + extension;
-    if (targetName.empty()) {
-        Errorln("Create target file ", targetName, " error!");
-        return false;
-    }
-    std::ofstream outStream(targetName, std::ios_base::app);
-    if (!outStream.is_open()) {
-        Errorln("Create target file ", targetName, " error!");
-        return false;
-    }
+    PrepareDiagnostics(diagnosticList);
     auto source = format == "csv" ? ConvertDiagListToCsvString() : ConvertDiagListToJsonString();
+    // An empty report still contains [] or the CSV header.
+    if (source.empty()) {
+        return false;
+    }
     if (source.size() > static_cast<size_t>(std::numeric_limits<long>::max())) {
         // 检查source.size是否在long的范围内，防止后续类型转换后产生溢出
         Errorln("The size of the source is too large to write to the file.");
+        return false;
+    }
+    std::ofstream outStream(targetName, std::ios_base::trunc);
+    if (!outStream.is_open()) {
+        Errorln("Create target file ", targetName, " error!");
         return false;
     }
     outStream.write(source.data(), static_cast<long>(source.size()));
@@ -244,42 +283,8 @@ void CodeCheckDiagnosticEngine::DiagnosticPrint(const CodeCheckDiagnostic &diag)
 
 void CodeCheckDiagnosticEngine::PushToDiagnosticList(CodeCheckDiagnostic &diag)
 {
-    lock.lock();
-    if (diag.start.IsZero()) {
-        diagnosticList.emplace_front(diag);
-        lock.unlock();
-        return;
-    }
-
-    auto it = diagnosticList.begin();
-    for (; it != diagnosticList.end(); ++it) {
-        if (it->start.fileID < diag.start.fileID) {
-            continue;
-        } else if (it->start.fileID > diag.start.fileID) {
-            (void)diagnosticList.insert(it, diag);
-            break;
-        } else if (it->start.line < diag.start.line) {
-            continue;
-        } else if (it->start.line > diag.start.line) {
-            (void)diagnosticList.insert(it, diag);
-            break;
-        } else if (it->start.column < diag.start.column) {
-            continue;
-        } else if (it->start.column > diag.start.column) {
-            (void)diagnosticList.insert(it, diag);
-            break;
-        }
-        if ((it->start.fileID == diag.start.fileID) && (it->start.line == diag.start.line) &&
-            (it->start.column == diag.start.column) && (it->diagMessage == diag.diagMessage)) {
-            break;
-        }
-        (void)diagnosticList.insert(it, diag);
-        break;
-    }
-    if (it == diagnosticList.end()) {
-        diagnosticList.emplace_back(diag);
-    }
-    lock.unlock();
+    std::lock_guard<std::mutex> guard(lock);
+    diagnosticList.emplace_front(diag);
 }
 
 void CodeCheckDiagnosticEngine::ConvertToDiagMessage(CodeCheckDiagnostic &diagnostic) noexcept
