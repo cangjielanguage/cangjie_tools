@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <set>
 #include <sys/stat.h>
+#include <system_error>
 #include <utility>
 #ifdef _WIN32
 #include <array>
@@ -115,7 +116,7 @@ std::string ToUtf8(const WCHAR* name, int length)
     return result;
 }
 
-template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit)
+template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, std::string&)
 {
     HANDLE handle = ReOpenFile(dir.get(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, SHARE,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
@@ -204,7 +205,7 @@ bool Identify(const Directory& dir, Identity& id)
     return true;
 }
 
-template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit)
+template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit, std::string& entryError)
 {
     const int fd = openat(dir->fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) {
@@ -224,6 +225,8 @@ template <typename Visitor> bool Enumerate(const Directory& dir, Visitor visit)
         }
         struct stat info {};
         if (fstatat(dir->fd, item->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+            const std::error_code error(errno, std::generic_category());
+            entryError = std::string(item->d_name) + ": " + error.message();
             return false;
         }
         const auto type = S_ISDIR(info.st_mode) ? Entry::DIRECTORY :
@@ -275,7 +278,8 @@ Directory OpenPrefix(const Directory& root, const std::string& path, bool create
     if (!root || path.empty()) {
         return root;
     }
-    if (path.front() == '/' || path.compare(0, 3, "../") == 0 || path.find("/../") != std::string::npos) {
+    if (path.front() == '/' || path.back() != '/' || path.compare(0, 3, "../") == 0 ||
+        path.find("/../") != std::string::npos) {
         return {};
     }
 #if defined(__APPLE__) && defined(O_NOFOLLOW_ANY)
@@ -297,6 +301,23 @@ Directory OpenPrefix(const Directory& root, const std::string& path, bool create
 #endif
     // Older kernels, long paths and missing output directories still get one no-follow open per component.
     return Walk(root, path, create);
+}
+
+Directory OpenUnvisitedDirectory(const Directory& root, const std::string& path, std::set<Identity>& visited)
+{
+    auto dir = OpenPrefix(root, path, false);
+    const auto* name = path.empty() ? "." : path.c_str();
+    Identity id {};
+    if (!dir) {
+        Errorln("Cannot open source directory: ", name);
+    } else if (!Identify(dir, id)) {
+        Errorln("Cannot determine directory identity: ", name);
+    } else if (!visited.insert(id).second) {
+        Errorln("Directory already visited: ", name);
+    } else {
+        return dir;
+    }
+    return {};
 }
 } // namespace
 
@@ -340,6 +361,7 @@ bool CollectSources(const Directory& root, std::vector<std::string>& files)
     std::string path;
     size_t depth = 0;
     std::string scanError = "Cannot read source directory: ";
+    std::string entryError;
     auto collect = [&](const std::string& name, Entry type) {
         if (name == "." || name == "..") {
             return true;
@@ -361,15 +383,17 @@ bool CollectSources(const Directory& root, std::vector<std::string>& files)
     while (!pending.empty()) {
         path = std::move(pending.back());
         pending.pop_back();
-        auto dir = OpenPrefix(root, path, false);
-        Identity id {};
-        if (!dir || !Identify(dir, id) || !visited.insert(id).second) {
-            Errorln("Cannot safely traverse directory: " + (path.empty() ? "." : path));
+        auto dir = OpenUnvisitedDirectory(root, path, visited);
+        if (!dir) {
             return false;
         }
         depth = static_cast<size_t>(std::count(path.begin(), path.end(), '/'));
-        if (!Enumerate(dir, collect)) {
-            Errorln(scanError + (path.empty() ? "." : path));
+        if (!Enumerate(dir, collect, entryError)) {
+            if (entryError.empty()) {
+                Errorln(scanError + (path.empty() ? "." : path));
+            } else {
+                Errorln("Cannot query directory entry: ", path, entryError);
+            }
             return false;
         }
     }
