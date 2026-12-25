@@ -42,20 +42,28 @@ void ConfigContext::AddExcludeList(const std::string excludeFile)
 {
     if (excludeFile.rfind(DEFAULT_EXCLUSION_FORMAT) == excludeFile.size() - DEFAULT_EXCLUSION_FORMAT.size()) {
         // config file
-        this->defaultExclusion = false;
         auto absConfigDir = FileUtil::GetAbsPath(FileUtil::JoinPath(this->srcFileDir[0], excludeFile));
-        if (!absConfigDir.has_value()) {
+        if (!absConfigDir.has_value() || FileUtil::IsDir(absConfigDir.value())) {
             return;
         }
         auto configDir = absConfigDir.value();
         std::ifstream configInput(configDir);
-        std::string configInputLine;
-        auto separatorIndex = configDir.rfind(PATH_SEPARATOR);
-        if (separatorIndex != std::string::npos) {
-            configDir = configDir.substr(0, separatorIndex);
+        if (!configInput.is_open()) {
+            return;
         }
+        std::string configInputLine;
+        configDir = configDir.substr(0, configDir.rfind(PATH_SEPARATOR));
+        // Only a completely read file can replace the default exclusions.
+        std::vector<std::string> lines;
         while (std::getline(configInput, configInputLine)) {
-            this->AddExcludeRule(configDir, configInputLine);
+            lines.emplace_back(configInputLine);
+        }
+        if (configInput.bad() || !configInput.eof()) {
+            return;
+        }
+        this->defaultExclusion = false;
+        for (const auto& line : lines) {
+            this->AddExcludeRule(configDir, line);
         }
     } else {
         this->AddExcludeRule(this->srcFileDir[0], excludeFile);

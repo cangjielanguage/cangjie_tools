@@ -5,6 +5,8 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "CommonFunc.h"
+#include <cerrno>
+#include <sys/stat.h>
 #include "cangjie/AST/Node.h"
 
 namespace Cangjie::CodeCheck {
@@ -24,6 +26,16 @@ void CommonFunc::getAbsPath(const std::string& path, std::optional<std::string>&
     }
 }
 
+static int ReadExcludeList(std::ifstream& inputFile, const std::string& jsonPath, nlohmann::json& jsonInfo)
+{
+    jsonInfo = nlohmann::json::parse(inputFile, nullptr, false);
+    if (inputFile.bad() || !jsonInfo.is_object()) {
+        Errorln(jsonPath, " read json data failed!");
+        return ERR;
+    }
+    return OK;
+}
+
 int CommonFunc::ReadJsonFileToJsonInfo(
     const std::string& jsonPath, ConfigContext& configContext, nlohmann::json& jsonInfo)
 {
@@ -31,17 +43,24 @@ int CommonFunc::ReadJsonFileToJsonInfo(
     if (path.empty()) {
         path = configContext.GetCjlintConfigPath();
     }
-    std::ifstream inputFile(FileUtil::JoinPath(path, jsonPath).c_str());
+    const auto filePath = FileUtil::JoinPath(path, jsonPath);
+    const bool isExcludeList = jsonPath == "/config/exclude_lists.json";
+    std::ifstream inputFile(filePath);
     if (!inputFile.is_open()) {
-        if (jsonPath != "/config/exclude_lists.json") {
-            Errorln(jsonPath, " open json file failed!");
+        // The exclusion list is optional, but an unreadable file must be reported.
+        struct stat info {};
+        if (isExcludeList && stat(filePath.c_str(), &info) != 0 && (errno == ENOENT || errno == ENOTDIR)) {
+            return OK;
         }
+        Errorln(jsonPath, " open json file failed!");
         return ERR;
     }
 #ifndef CANGJIE_ENABLE_GCOV
     try {
 #endif
-
+        if (isExcludeList) {
+            return ReadExcludeList(inputFile, jsonPath, jsonInfo);
+        }
         inputFile >> jsonInfo;
 #ifndef CANGJIE_ENABLE_GCOV
         if (inputFile.fail() || !jsonInfo.is_object()) {

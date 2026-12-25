@@ -34,16 +34,24 @@ static std::wstring ToWideString(const std::string& s)
     if (s.empty()) {
         return {};
     }
-    int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    // Use the same code page and flags for both sizing and conversion.
+    UINT codePage = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+    const int size = static_cast<int>(s.size());
+    int len = MultiByteToWideChar(codePage, flags, s.c_str(), size, nullptr, 0);
     if (len <= 0) {
         // Fallback to system code page if input is not valid UTF-8.
-        len = MultiByteToWideChar(CP_ACP, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+        codePage = CP_ACP;
+        flags = 0;
+        len = MultiByteToWideChar(codePage, flags, s.c_str(), size, nullptr, 0);
     }
     if (len <= 0) {
         return {};
     }
     std::wstring out(static_cast<size_t>(len), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), len);
+    if (MultiByteToWideChar(codePage, flags, s.c_str(), size, out.data(), len) != len) {
+        return {};
+    }
     return out;
 }
 
@@ -138,12 +146,13 @@ static int RunCjcCompileMacroWindows(const std::string& executablePath, const st
 
     CloseHandle(nulHandle);
 
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    // The exit code is meaningful only after the process has terminated.
     DWORD exitCode = 0;
-    GetExitCodeProcess(pi.hProcess, &exitCode);
+    const bool success = WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+        GetExitCodeProcess(pi.hProcess, &exitCode) != 0;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return static_cast<int>(exitCode);
+    return success ? static_cast<int>(exitCode) : PROCESS_LAUNCH_FAILED;
 }
 #else
 static int RunCjcCompileMacroLinux(const std::string& executablePath, const std::string& package)
@@ -154,14 +163,13 @@ static int RunCjcCompileMacroLinux(const std::string& executablePath, const std:
         return PROCESS_LAUNCH_FAILED;
     }
     if (pid == 0) {
-        // Redirect stdout/stderr to /dev/null to mimic previous `> /dev/null 2>&1`.
+        // Do not launch cjc unless both output streams have been redirected.
         int devNull = open("/dev/null", O_WRONLY);
-        if (devNull != -1) {
-            (void)dup2(devNull, STDOUT_FILENO);
-            (void)dup2(devNull, STDERR_FILENO);
-            if (devNull > 2) {
-                (void)close(devNull);
-            }
+        if (devNull == -1 || dup2(devNull, STDOUT_FILENO) == -1 || dup2(devNull, STDERR_FILENO) == -1) {
+            _exit(CHILD_EXEC_FAILED_EXIT_CODE);
+        }
+        if (devNull > STDERR_FILENO) {
+            (void)close(devNull);
         }
 
         std::vector<char*> argv;
@@ -178,8 +186,11 @@ static int RunCjcCompileMacroLinux(const std::string& executablePath, const std:
     }
 
     int status = 0;
-    if (waitpid(pid, &status, 0) == -1) {
-        return PROCESS_LAUNCH_FAILED;
+    // A signal can interrupt the wait while the same child is still running.
+    while (waitpid(pid, &status, 0) == -1) {
+        if (errno != EINTR) {
+            return PROCESS_LAUNCH_FAILED;
+        }
     }
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
