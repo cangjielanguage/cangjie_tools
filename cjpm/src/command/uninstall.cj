@@ -46,6 +46,12 @@ class UninstallCommand <: Handle {
             return false
         }
 
+        for (name in unparseArgs) {
+            if (!isInstallBinaryName(name)) {
+                eprintln("Error: expected a valid binary name to uninstall")
+                return false
+            }
+        }
         uninstallList.add(all: unparseArgs)
 
         return true
