@@ -239,8 +239,8 @@ void DotCompleterByParse::CompleteByExpandDecl(const ArkAST &input, const Positi
         break;
     }
 
-    auto &semaCI = CompilerCangjieProject::GetInstance()->pLRUCache->Get(input.file->curPackage->fullPackageName);
-    auto decls = semaCI->ExpandDecl(std::move(targetDecl));
+    auto project = CompilerCangjieProject::GetInstance();
+    auto decls = project->pLRUCache->ExpandDecl(project->GetCacheKeyForFile(filePath), std::move(targetDecl));
     // macro expand failed
     if (decls.empty()) {
         return;
