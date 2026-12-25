@@ -671,12 +671,12 @@ std::string HttpHandlers::handleDominanceTreeByType(const HttpContext& ctx)
         uint64_t instance_count = 0;
         std::vector<uint64_t> object_ids;
         int max_depth = 0;
-        std::vector<uint64_t> child_ids; // Child numeric IDs
     };
 
     std::unordered_map<std::string, std::unique_ptr<LogicalTypeNode>> logicalNodes;
     std::unordered_map<uint64_t, LogicalTypeNode*> objectToLogicalNode;
     uint64_t nextNodeId = 1;
+    std::vector<LogicalTypeNode*> nodesInParentOrder;
 
     auto getClassName = [&](uint64_t objectId) -> std::string {
         auto it = objectIdToClassMap.find(objectId);
@@ -730,9 +730,7 @@ std::string HttpHandlers::handleDominanceTreeByType(const HttpContext& ctx)
                 logical->parent_id = parentId;
                 logical->parent_type = parentType;
                 logicalNodes[aggKey] = std::move(newNode);
-                if (parentLogical) {
-                    parentLogical->child_ids.push_back(logical->id);
-                }
+                nodesInParentOrder.push_back(logical);
             } else {
                 logical = lnIt->second.get();
             }
@@ -783,25 +781,23 @@ std::string HttpHandlers::handleDominanceTreeByType(const HttpContext& ctx)
     };
     std::unordered_map<uint64_t, CutoffAggregate> cutoffAggregates;
 
-    for (auto& kv : logicalNodes) {
-        LogicalTypeNode* node = kv.second.get();
-        if (emittedNodeIds.count(node->id)) continue;
-
-        if (node->parent_id != 0 && emittedNodeIds.count(node->parent_id)) {
-            // Direct below-threshold child of an emitted node: collapse into parent's cutoff.
-            CutoffAggregate& agg = cutoffAggregates[node->parent_id];
-            agg.retained_size += node->retained_size;
-            agg.shallow_size += node->shallow_size;
-            agg.instance_count += node->instance_count;
-        } else if (node->parent_id == 0) {
-            // Below-threshold root node: collapse into the global root cutoff.
-            CutoffAggregate& agg = cutoffAggregates[0];
-            agg.retained_size += node->retained_size;
-            agg.shallow_size += node->shallow_size;
-            agg.instance_count += node->instance_count;
+    // A parent's cutoff owner is known before any of its children are visited.
+    std::vector<uint64_t> cutoffOwners(nextNodeId, 0);
+    for (const auto* node : nodesInParentOrder) {
+        const auto parentId = node->parent_id;
+        if (emittedNodeIds.count(node->id)) {
+            cutoffOwners[node->id] = node->id;
+            continue;
         }
-        // Nodes whose parent is also below-threshold are implicitly included in
-        // the parent's retained_size, so they do not need separate aggregation.
+
+        const auto owner = cutoffOwners[parentId];
+        cutoffOwners[node->id] = owner;
+        auto& aggregate = cutoffAggregates[owner];
+        aggregate.shallow_size += node->shallow_size;
+        aggregate.instance_count += node->instance_count;
+        if (parentId == owner) {
+            aggregate.retained_size += node->retained_size;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -864,10 +860,12 @@ std::string HttpHandlers::handleDominanceTreeByType(const HttpContext& ctx)
         uint64_t cutoffId = nextNodeId++;
 
         std::string parentType;
+        int depth = 0;
         if (parentId != 0) {
             auto it = emittedIdToNode.find(parentId);
             if (it != emittedIdToNode.end()) {
                 parentType = it->second->class_name;
+                depth = it->second->max_depth + 1;
             }
         }
 
@@ -877,7 +875,7 @@ std::string HttpHandlers::handleDominanceTreeByType(const HttpContext& ctx)
             {"class_name", "... (" + std::to_string(agg.instance_count) + " instances)"},
             {"retained_size", agg.retained_size},
             {"shallow_size", agg.shallow_size},
-            {"depth", K_CUTOFF_NODE_DEPTH},
+            {"depth", depth},
             {"parent_type", parentType},
             {"parent_id", parentId == 0 ? "" : std::to_string(parentId)},
             {"instance_count", agg.instance_count},

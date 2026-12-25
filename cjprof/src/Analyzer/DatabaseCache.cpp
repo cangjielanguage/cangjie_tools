@@ -22,14 +22,14 @@
 
 namespace cjprof {
 
-// kCacheFormatVersion is 2: added address_range_start/end to SnapshotEntry
-static constexpr uint32_t kCacheFormatVersion = 2;
+// Version 3 invalidates dominance trees produced by the previous solver.
+static constexpr uint32_t K_CACHE_FORMAT_VERSION = 3;
 
 #pragma pack(push, 1)
 struct BinaryHeader
 {
     char magic[8] = {'c', 'j', 'p', 'r', 'o', 'f', 'd', 'b'};
-    uint32_t version = kCacheFormatVersion;
+    uint32_t version = K_CACHE_FORMAT_VERSION;
     uint32_t header_size;
 
     uint64_t snapshot_offset;
@@ -379,7 +379,7 @@ bool DatabaseCache::load(const std::string& heapFilePath,
         LOG_ERROR("Invalid cache file magic: {}", dbPath);
         return false;
     }
-    if (header.version != kCacheFormatVersion) {
+    if (header.version != K_CACHE_FORMAT_VERSION) {
         LOG_ERROR("Unsupported cache file version: {}", header.version);
         return false;
     }

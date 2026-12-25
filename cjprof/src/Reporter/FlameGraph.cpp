@@ -622,26 +622,27 @@ void FlameGraph::GenSortedStacks()
 
 void FlameGraph::MergeStacks()
 {
+    m_mergedStackNodes.clear();
     if (m_sortedStacks.empty()) {
         return;
     }
     std::map<std::pair<FuncName, StackDepth>, StartTime> unresolvedNodes;
-    Stack &last = std::get<0>(m_sortedStacks[0]);
-    for (size_t i = 0; i < last.size(); i++) {
-        unresolvedNodes.insert(std::make_pair(std::make_pair(last[i], i), 0));
+    const Stack *last = &std::get<0>(m_sortedStacks[0]);
+    for (size_t i = 0; i < last->size(); i++) {
+        unresolvedNodes.insert(std::make_pair(std::make_pair((*last)[i], i), 0));
     }
 
     Times times = std::get<1>(m_sortedStacks[0]);
     for (size_t i = 1; i < m_sortedStacks.size(); i++) {
-        std::vector<std::string> &cur = std::get<0>(m_sortedStacks[i]);
+        const Stack &cur = std::get<0>(m_sortedStacks[i]);
         size_t sameSize = 0;
-        while ((sameSize < last.size()) && (sameSize < cur.size()) && (cur[sameSize] == last[sameSize])) {
+        while ((sameSize < last->size()) && (sameSize < cur.size()) && (cur[sameSize] == (*last)[sameSize])) {
             sameSize++;
         }
 
-        for (auto j = sameSize; j < last.size(); j++) {
-            auto it = unresolvedNodes.find(std::make_pair(last[j], j));
-            m_mergedStackNodes.push_back({last[j], j, it->second, times});
+        for (auto j = sameSize; j < last->size(); j++) {
+            auto it = unresolvedNodes.find(std::make_pair((*last)[j], j));
+            m_mergedStackNodes.push_back({(*last)[j], j, it->second, times});
             unresolvedNodes.erase(it);
         }
 
@@ -650,7 +651,7 @@ void FlameGraph::MergeStacks()
         }
 
         times += std::get<1>(m_sortedStacks[i]);
-        last = cur;
+        last = &cur;
     }
 
     for (auto t : unresolvedNodes) {

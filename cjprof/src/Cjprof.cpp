@@ -74,28 +74,15 @@ static std::vector<size_t> computeIdom(
     size_t entryPostOrderedIndex,
     size_t noEntry,
     const std::vector<std::vector<size_t>>& predList,
-    const std::vector<std::vector<size_t>>& graph,
     const PostOrderMaps& maps)
 {
     std::vector<size_t> idom(maps.postOrderIndex2Index.size(), noEntry);
     idom[entryPostOrderedIndex] = entryPostOrderedIndex;
 
-    std::vector<bool> affected(maps.postOrderIndex2Index.size(), false);
-    for (auto succ : graph[0]) {
-        auto it = maps.index2PostOrderIndex.find(succ);
-        if (it != maps.index2PostOrderIndex.end()) {
-            affected[it->second] = true;
-        }
-    }
-
     bool changed = true;
     while (changed) {
         changed = false;
         for (auto postOrderIndex = entryPostOrderedIndex; postOrderIndex-- > 0;) {
-            if (!affected[postOrderIndex]) {
-                continue;
-            }
-            affected[postOrderIndex] = false;
             if (idom[postOrderIndex] == entryPostOrderedIndex) {
                 continue;
             }
@@ -114,12 +101,6 @@ static std::vector<size_t> computeIdom(
             if (newDom != noEntry && idom[postOrderIndex] != newDom) {
                 idom[postOrderIndex] = newDom;
                 changed = true;
-                for (auto succ : graph[maps.postOrderIndex2Index.at(postOrderIndex)]) {
-                    auto it = maps.index2PostOrderIndex.find(succ);
-                    if (it != maps.index2PostOrderIndex.end()) {
-                        affected[it->second] = true;
-                    }
-                }
             }
         }
     }
@@ -168,7 +149,7 @@ DominanceTreeResult ComputeDominanceTree(
     auto entryPostOrderedIndex = postOrder.size() - 1;
     auto noEntry = postOrder.size();
     PostOrderMaps maps{postOrderIndex2Index, index2PostOrderIndex};
-    auto idom = computeIdom(entryPostOrderedIndex, noEntry, predList, graph, maps);
+    auto idom = computeIdom(entryPostOrderedIndex, noEntry, predList, maps);
 
     std::vector<size_t> dom(totalNodes, noEntry);
     for (size_t postOrderIndex = 0; postOrderIndex < postOrder.size(); ++postOrderIndex) {
@@ -311,13 +292,6 @@ public:
 
         std::vector<size_t> idom(poSize, noEntry);
         idom[entryPO] = entryPO;
-        std::vector<uint8_t> affected(poSize, 0);
-        for (size_t r : gcRoots) {
-            size_t po = index2PO[r + 1];
-            if (po != noEntry) {
-                affected[po] = 1;
-            }
-        }
         std::vector<uint8_t> isGCRoot(totalNodes, 0);
         for (size_t r : gcRoots) {
             isGCRoot[r + 1] = 1;
@@ -327,10 +301,6 @@ public:
         while (changed) {
             changed = false;
             for (size_t po = entryPO; po-- > 0;) {
-                if (!affected[po]) {
-                    continue;
-                }
-                affected[po] = false;
                 if (idom[po] == entryPO) {
                     continue;
                 }
@@ -352,12 +322,6 @@ public:
                 if (newDom != noEntry && idom[po] != newDom) {
                     idom[po] = newDom;
                     changed = true;
-                    for (size_t k2 = childOffsets[u]; k2 < childOffsets[u + 1]; ++k2) {
-                        size_t spo = index2PO[static_cast<size_t>(childEdges[k2]) + 1];
-                        if (spo != noEntry) {
-                            affected[spo] = 1;
-                        }
-                    }
                 }
             }
         }
@@ -679,6 +643,9 @@ public:
         std::vector<ConstructorNode> conNodes;
         for (size_t ci = 0; ci < conIds.size(); ++ci) {
             auto conNode = CreateConstructorNode(ci);
+            conNode.shallowSize = 0;
+            conNode.retainedSize = 0;
+            conNode.distance = 0;
             for (size_t k = conChildOffsets[ci]; k < conChildOffsets[ci + 1]; ++k) {
                 uint32_t index = conChildEdges[k];
                 auto it = std::find(rootTypes.begin(), rootTypes.end(), insRootTypes[index]);
@@ -686,13 +653,22 @@ public:
                     continue;
                 }
                 auto insNode = CreateInstanceNode(index);
+                conNode.shallowSize += insNode.shallowSize;
+                conNode.retainedSize += insNode.retainedSize;
+                if (conNode.children.empty() || insNode.distance < conNode.distance) {
+                    conNode.distance = insNode.distance;
+                }
                 conNode.children.emplace_back(insNode);
             }
             conNode.childrenCount = conNode.children.size();
             if (conNode.childrenCount <= 0) {
                 continue;
             }
-            conNodes.emplace_back(conNode);
+            conNode.shallowSizePercent = totalSize > 0 ? 100.0 * conNode.shallowSize / totalSize : 0.0;
+            conNode.retainedSizePercent = totalSize > 0 ? 100.0 * conNode.retainedSize / totalSize : 0.0;
+            conNode.totalInstanceCountPercent =
+                totalInstanceCount > 0 ? 100.0 * conNode.childrenCount / totalInstanceCount : 0.0;
+            conNodes.emplace_back(std::move(conNode));
         }
         return conNodes;
     }
@@ -1101,27 +1077,31 @@ void updateComparisonCache(const uint64_t baseId, const uint64_t targetId,
     SnapshotComparison[keyBaseTarget] = constructorDiffNodes;
 }
 
-bool isSameConstructorNode(const uint64_t baseId, const uint64_t targetId,
-    const ConstructorNode& baseNode, const ConstructorNode& targetNode)
+template <typename Visitor>
+static void VisitUnmatchedInstances(const std::vector<InstanceNode>& instances,
+    const std::vector<InstanceNode>& otherInstances, Visitor visit)
 {
-    bool isSameNode = baseNode.childrenCount == targetNode.childrenCount
-        && baseNode.shallowSize == targetNode.shallowSize
-        && baseNode.retainedSize == targetNode.retainedSize;
-    if (isSameNode) {
-        auto baseChildren = ExpandConstructorNode(baseId, baseNode.id, 0, baseNode.childrenCount).children;
-        auto targetChildren = ExpandConstructorNode(targetId, targetNode.id, 0, targetNode.childrenCount).children;
-        std::unordered_set<uint64_t> childIds;
-        for (const auto& child : baseChildren) {
-            childIds.emplace(child.id);
-        }
-        for (const auto& child : targetChildren) {
-            if (childIds.find(child.id) == childIds.end()) {
-                isSameNode = false;
-                break;
-            }
+    std::unordered_set<uint64_t> otherIds;
+    otherIds.reserve(otherInstances.size());
+    for (const auto& instance : otherInstances) {
+        otherIds.emplace(instance.id);
+    }
+    for (const auto& instance : instances) {
+        if (!otherIds.count(instance.id)) {
+            visit(instance);
         }
     }
-    return isSameNode;
+}
+
+static void CountInstanceChanges(const std::vector<InstanceNode>& instances,
+    const std::vector<InstanceNode>& otherInstances, uint32_t& count, uint32_t& size)
+{
+    count = 0;
+    size = 0;
+    VisitUnmatchedInstances(instances, otherInstances, [&](const InstanceNode& node) {
+        ++count;
+        size += node.shallowSize;
+    });
 }
 
 std::vector<ConstructorDiffNode> QuerySnapshotComparison(uint64_t baseId, uint64_t targetId)
@@ -1151,11 +1131,18 @@ std::vector<ConstructorDiffNode> QuerySnapshotComparison(uint64_t baseId, uint64
         if (baseRes != baseConsNodes.end() && targetRes != targetConsNodes.end()) {
             const auto& baseNode = baseRes->second;
             const auto& targetNode = targetRes->second;
-            bool isSameNode = isSameConstructorNode(baseId, targetId, baseNode, targetNode);
-            if (!isSameNode) {
-                ConstructorDiffNode diffNode(baseNode, baseNode.childrenCount, targetNode.childrenCount,
-                    baseNode.shallowSize, targetNode.shallowSize, baseTotalSize, targetTotalSize);
-                res.emplace_back(diffNode);
+            auto baseChildren = ExpandConstructorNode(baseId, baseNode.id, 0, baseNode.childrenCount).children;
+            auto targetChildren = ExpandConstructorNode(targetId, targetNode.id, 0, targetNode.childrenCount).children;
+            uint32_t addedCount;
+            uint32_t removedCount;
+            uint32_t addedSize;
+            uint32_t removedSize;
+            CountInstanceChanges(baseChildren, targetChildren, addedCount, addedSize);
+            CountInstanceChanges(targetChildren, baseChildren, removedCount, removedSize);
+            if (addedCount != 0 || removedCount != 0 || baseNode.shallowSize != targetNode.shallowSize ||
+                baseNode.retainedSize != targetNode.retainedSize) {
+                res.emplace_back(baseNode, addedCount, removedCount, addedSize, removedSize,
+                    baseTotalSize, targetTotalSize);
             }
         } else if (baseRes != baseConsNodes.end()) {
             auto baseNode = baseRes->second;
@@ -1171,46 +1158,6 @@ std::vector<ConstructorDiffNode> QuerySnapshotComparison(uint64_t baseId, uint64
     }
     updateComparisonCache(baseId, targetId, res);
     return res;
-}
-
-template <typename T>
-std::vector<T> getSubRange(const std::vector<T>& vec, size_t index, size_t length)
-{
-    size_t start = std::min(index, vec.size());
-    size_t validLen = std::min(length, vec.size() - start);
-    return {vec.begin() + start, vec.begin() + start + validLen};
-}
-
-static std::tuple<std::vector<InstanceNode>, std::vector<bool>, uint32_t> buildDiffChildrenAndStates(
-    const std::vector<InstanceNode>& baseChildren,
-    const std::vector<InstanceNode>& targetChildren,
-    uint32_t startIndex, uint32_t length)
-{
-    std::unordered_set<uint64_t> baseChildIds;
-    std::unordered_set<uint64_t> targetChildIds;
-    for (auto& child : baseChildren) baseChildIds.emplace(child.id);
-    for (auto& child : targetChildren) targetChildIds.emplace(child.id);
-
-    std::vector<InstanceNode> diffNodes;
-    std::vector<bool> states;
-    for (const auto& node : baseChildren) {
-        if (!targetChildIds.count(node.id)) {
-            diffNodes.emplace_back(node);
-            states.push_back(true);
-        }
-    }
-    for (const auto& node : targetChildren) {
-        if (!baseChildIds.count(node.id)) {
-            diffNodes.emplace_back(node);
-            states.push_back(false);
-        }
-    }
-
-    return {
-        getSubRange(diffNodes, startIndex, length),
-        getSubRange(states, startIndex, length),
-        static_cast<uint32_t>(diffNodes.size())
-    };
 }
 
 ConstructorDiffNode ExpandConstructorDiffNode(
@@ -1238,49 +1185,28 @@ ConstructorDiffNode ExpandConstructorDiffNode(
     bool isBaseValid = (baseNode.id == nodeId);
     bool isTargetValid = (targetNode.id == nodeId);
 
-    uint32_t baseChildrenCount = isBaseValid ? baseNode.childrenCount : 0;
-    uint32_t targetChildrenCount = isTargetValid ? targetNode.childrenCount : 0;
-    uint32_t baseShallowSize = isBaseValid ? baseNode.shallowSize : 0;
-    uint32_t targetShallowSize = isTargetValid ? targetNode.shallowSize : 0;
+    const auto baseChildren = isBaseValid ?
+        ExpandConstructorNode(baseSnapshotId, baseNode.id, 0, baseNode.childrenCount).children :
+        std::vector<InstanceNode>{};
+    const auto targetChildren = isTargetValid ?
+        ExpandConstructorNode(targetSnapshotId, targetNode.id, 0, targetNode.childrenCount).children :
+        std::vector<InstanceNode>{};
 
-    std::vector<InstanceNode> children;
-    std::vector<bool> childAddedStates;
-    uint32_t childrenCount = 0;
-    if (isBaseValid && isTargetValid) {
-        auto baseChildren = ExpandConstructorNode(
-            baseSnapshotId, baseNode.id, 0, baseNode.childrenCount).children;
-        auto targetChildren = ExpandConstructorNode(
-            targetSnapshotId, targetNode.id, 0, targetNode.childrenCount).children;
-        std::tie(children, childAddedStates, childrenCount) = buildDiffChildrenAndStates(
-            baseChildren, targetChildren, startIndex, length);
-    } else if (isTargetValid) {
-        childrenCount = targetNode.childrenCount;
-        auto targetChildren = ExpandConstructorNode(
-            targetSnapshotId, targetNode.id, 0, targetNode.childrenCount).children;
-        children = getSubRange(targetChildren, startIndex, length);
-        std::vector<bool> states(targetChildren.size(), false);
-        childAddedStates = getSubRange(states, startIndex, length);
-    } else {
-        childrenCount = baseNode.childrenCount;
-        auto baseChildren = ExpandConstructorNode(
-            baseSnapshotId, baseNode.id, 0, baseNode.childrenCount).children;
-        children = getSubRange(baseChildren, startIndex, length);
-        std::vector<bool> states(baseChildren.size(), true);
-        childAddedStates = getSubRange(states, startIndex, length);
-    }
-
-    ConstructorDiffNode diffNode(
-        isBaseValid ? baseNode : targetNode,
-        baseChildrenCount,
-        targetChildrenCount,
-        baseShallowSize,
-        targetShallowSize,
-        baseTotalSize,
-        targetTotalSize
-    );
-    diffNode.children = children;
-    diffNode.childAddedStates = childAddedStates;
-    diffNode.childrenCount = childrenCount;
+    ConstructorDiffNode diffNode(isBaseValid ? baseNode : targetNode, 0, 0, 0, 0, baseTotalSize, targetTotalSize);
+    diffNode.childrenCount = 0;
+    auto append = [&](const InstanceNode& node, bool added) {
+        const auto index = diffNode.childrenCount++;
+        if (index >= startIndex && index - startIndex < length) {
+            diffNode.children.push_back(node);
+            diffNode.childAddedStates.push_back(added);
+        }
+        ++(added ? diffNode.addedCount : diffNode.removedCount);
+        (added ? diffNode.addedSize : diffNode.removedSize) += node.shallowSize;
+    };
+    VisitUnmatchedInstances(baseChildren, targetChildren, [&](const InstanceNode& node) { append(node, true); });
+    VisitUnmatchedInstances(targetChildren, baseChildren, [&](const InstanceNode& node) { append(node, false); });
+    diffNode.countDelta = static_cast<int64_t>(diffNode.addedCount) - diffNode.removedCount;
+    diffNode.sizeDelta = static_cast<int64_t>(diffNode.addedSize) - diffNode.removedSize;
     diffNode.startPosition = startIndex;
     diffNode.endPosition = startIndex + length - 1;
     return diffNode;
@@ -1437,38 +1363,44 @@ std::vector<ConstructorNode> GetRootNodesBySnapshotID(uint64_t id, std::set<uint
 std::vector<ConstructorDiffNode> GetRootDiffNodesBySnapshotID(
     uint64_t baseSnapshotId, uint64_t targetSnapshotId, std::set<uint8_t> rootTypes)
 {
-    std::unordered_map<uint64_t, ConstructorDiffNode> allDiffNodes;
-    for (auto& conNode : QuerySnapshotComparison(baseSnapshotId, targetSnapshotId)) {
-        allDiffNodes.emplace(conNode.id, conNode);
+    const auto baseRoots = GetRootNodesBySnapshotID(baseSnapshotId, rootTypes);
+    const auto targetRoots = GetRootNodesBySnapshotID(targetSnapshotId, rootTypes);
+    const auto base = RawHeapSnapshotDatas.find(baseSnapshotId);
+    const auto target = RawHeapSnapshotDatas.find(targetSnapshotId);
+    const auto baseTotalSize = base == RawHeapSnapshotDatas.end() ? 0 : base->second.totalSize;
+    const auto targetTotalSize = target == RawHeapSnapshotDatas.end() ? 0 : target->second.totalSize;
+
+    std::unordered_map<uint64_t, const ConstructorNode*> targetById;
+    for (const auto& node : targetRoots) {
+        targetById.emplace(node.id, &node);
     }
-    auto baseRoots = GetRootNodesBySnapshotID(baseSnapshotId, rootTypes);
-    auto targetRoots = GetRootNodesBySnapshotID(targetSnapshotId, rootTypes);
+    const ConstructorNode empty{};
     std::vector<ConstructorDiffNode> res;
-    std::unordered_map<uint64_t, ConstructorNode> baseRootMap;
-    std::unordered_map<uint64_t, ConstructorNode> targetRootMap;
-    for (auto& node : baseRoots) baseRootMap.emplace(node.id, node);
-    for (auto& node : targetRoots) targetRootMap.emplace(node.id, node);
-    for (auto& conNode : baseRoots) {
-        if (allDiffNodes.count(conNode.id)) {
-            auto node = allDiffNodes.find(conNode.id)->second;
-            node.childrenCount += conNode.childrenCount;
-            node.children = conNode.children;
-            if (targetRootMap.count(conNode.id)) {
-                auto targetNode = targetRootMap.find(conNode.id)->second;
-                node.children.insert(node.children.end(),
-                    make_move_iterator(targetNode.children.begin()),
-                    make_move_iterator(targetNode.children.end()));
-                node.childrenCount += targetNode.childrenCount;
-            }
-            res.emplace_back(node);
+    auto append = [&](const ConstructorNode& before, const ConstructorNode& after, const ConstructorNode& display) {
+        uint32_t addedCount;
+        uint32_t removedCount;
+        uint32_t addedSize;
+        uint32_t removedSize;
+        CountInstanceChanges(before.children, after.children, addedCount, addedSize);
+        CountInstanceChanges(after.children, before.children, removedCount, removedSize);
+        if (addedCount == 0 && removedCount == 0 && before.shallowSize == after.shallowSize &&
+            before.retainedSize == after.retainedSize && before.distance == after.distance) {
+            return;
         }
+        res.emplace_back(display, addedCount, removedCount, addedSize, removedSize, baseTotalSize, targetTotalSize);
+        auto& node = res.back();
+        node.children = before.children;
+        node.children.insert(node.children.end(), after.children.begin(), after.children.end());
+        node.childrenCount = node.children.size();
+    };
+    for (const auto& node : baseRoots) {
+        const auto it = targetById.find(node.id);
+        append(node, it == targetById.end() ? empty : *it->second, node);
+        targetById.erase(node.id);
     }
-    for (auto& conNode : targetRoots) {
-        if (allDiffNodes.count(conNode.id) && !baseRootMap.count(conNode.id)) {
-            auto node = allDiffNodes.find(conNode.id)->second;
-            node.childrenCount += conNode.childrenCount;
-            node.children = conNode.children;
-            res.emplace_back(node);
+    for (const auto& node : targetRoots) {
+        if (targetById.count(node.id)) {
+            append(empty, node, node);
         }
     }
     return res;
