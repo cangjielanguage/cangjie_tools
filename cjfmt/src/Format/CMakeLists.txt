@@ -7,13 +7,14 @@
 file(GLOB FORMAT_SRC "*.cpp" "NodeFormatter/Decl/*.cpp" "NodeFormatter/Node/*.cpp" "NodeFormatter/Pattern/*.cpp" "NodeFormatter/Expr/*.cpp" "NodeFormatter/Type/*.cpp"  "DocProcessor/*.cpp")
 add_library(CangjieFormat OBJECT ${FORMAT_SRC} ${AUTODIFF_SRC})
 if(WIN32)
-    include(CheckCXXSymbolExists)
-    unset(CJFMT_WINDOWS_TARGET_DEFINED CACHE)
-    check_cxx_symbol_exists(_WIN32_WINNT "" CJFMT_WINDOWS_TARGET_DEFINED)
-    if(NOT CJFMT_WINDOWS_TARGET_DEFINED)
-        # Expose FileIdInfo when the toolchain has no explicit Windows target.
-        set_property(SOURCE FormatCodeProcessor.cpp APPEND PROPERTY COMPILE_DEFINITIONS _WIN32_WINNT=0x0602)
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("#include <windows.h>
+        int main() { (void)sizeof(FILE_ID_INFO); (void)FileIdInfo; }" CJFMT_HAS_FILE_ID_INFO)
+    if(NOT CJFMT_HAS_FILE_ID_INFO)
+        # Request Windows 8 declarations only for the directory implementation.
+        set_property(SOURCE Directory.cpp APPEND PROPERTY COMPILE_OPTIONS -U_WIN32_WINNT -D_WIN32_WINNT=0x0602)
     endif()
+    target_link_libraries(CangjieFormat PUBLIC ntdll)
 endif()
 if(CJFMT_CODE_COVERAGE)
     target_compile_options(CangjieFormat PUBLIC "-fno-exceptions")
