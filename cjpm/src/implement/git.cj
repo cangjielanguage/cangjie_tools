@@ -12,11 +12,8 @@ import std.fs.*
 import std.regex.*
 import cjpm.config.*
 
-const WINDOWS_LOCAL_FILE_REGEX = "^[A-Za-z]:.+$"
-const URL_WITH_SPACE = "^.*\\s+.*$"
-
 public class GitCli {
-    func clearMismatchedOrigin(path: Path, url: String): Bool {
+    func clearMismatchedCheckout(path: Path, url: String, commit: String): Bool {
         let (ok, origin, _) = execWithOutput("git", ArrayList<String>([
             "--git-dir=${path.join(".git")}", "config", "--local", "--get", "remote.origin.url"
         ]))
@@ -24,7 +21,13 @@ public class GitCli {
             eprintln("Error: cannot read the origin of Git cache '${path}'")
             return false
         }
-        return origin.trimAscii() == url || deleteDirectory(path.toString())
+        if (origin.trimAscii() == url) {
+            let head = resolvedCommit(path.toString()) ?? return false
+            if (head == commit.toAsciiLower()) {
+                return true
+            }
+        }
+        return deleteDirectory(path.toString())
     }
 
     func resolvedCommit(path: String): ?String {
@@ -156,7 +159,7 @@ func prepareGitCachePath(storage: Path, name: String, commit: String, url: Strin
                 return None
             }
         }
-        if (directoryExists(path.toString()) && !GitCli().clearMismatchedOrigin(path, url)) {
+        if (directoryExists(path.toString()) && !GitCli().clearMismatchedCheckout(path, url, commit)) {
             return None
         }
         return path.toString()
@@ -183,7 +186,7 @@ public func downloadGitDep(name: String, v: DepInfo): ?(String, String, Bool) {
     let targetCommit = v.commitId ?? git.getCommitHashFromName(url, v.branch, v.tag) ?? return None
     let dependencyPath = prepareGitCachePath(gitStoragePath, swapOrgName(name), targetCommit, url) ?? return None
     if (directoryExists(dependencyPath)) {
-        return (dependencyPath, git.resolvedCommit(dependencyPath) ?? return None, false)
+        return (dependencyPath, targetCommit.toAsciiLower(), false)
     } else {
         try {
             Directory.create(dependencyPath, recursive: true)
