@@ -36,12 +36,15 @@ void PropDeclFormatter::AddPropDecl(Doc& doc, const Cangjie::AST::PropDecl& prop
     if (propDecl.leftCurlPos != INVALID_POSITION && propDecl.rightCurlPos != INVALID_POSITION) {
         doc.members.emplace_back(DocType::STRING, level, " {");
         doc.members.emplace_back(DocType::LINE, level + 1, "");
-        astToFormatSource.AddBodyMembers(doc, propDecl.getters, level + 1);
-        if (!propDecl.getters.empty() && !propDecl.setters.empty()) {
+        const auto& getters = propDecl.getters;
+        const auto& setters = propDecl.setters;
+        const bool hasBoth = !getters.empty() && !setters.empty();
+        const bool setterFirst = hasBoth && setters.front()->begin < getters.front()->begin;
+        astToFormatSource.AddBodyMembers(doc, setterFirst ? setters : getters, level + 1);
+        if (hasBoth) {
             doc.members.emplace_back(DocType::LINE, level + 1, "");
         }
-
-        astToFormatSource.AddBodyMembers(doc, propDecl.setters, level + 1);
+        astToFormatSource.AddBodyMembers(doc, setterFirst ? getters : setters, level + 1);
         doc.members.emplace_back(DocType::LINE, level, "");
         doc.members.emplace_back(DocType::STRING, level, "}");
     }
