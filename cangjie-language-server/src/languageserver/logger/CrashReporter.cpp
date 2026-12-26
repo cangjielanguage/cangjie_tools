@@ -98,37 +98,157 @@ struct CompilerThread {
     }
 };
 
-int OpenReport(const char *file)
+#ifdef __linux__
+using ReportHandle = int;
+#else
+using ReportHandle = HANDLE;
+#endif
+
+bool IsValidReport(ReportHandle handle)
 {
 #ifdef __linux__
-    constexpr mode_t crashLogMode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
-    return open(file, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, crashLogMode);
+    return handle >= 0;
 #else
-    return _open(file, _O_WRONLY | _O_APPEND | _O_CREAT | _O_TEXT | _O_NOINHERIT, _S_IREAD | _S_IWRITE);
+    return handle != nullptr && handle != INVALID_HANDLE_VALUE;
 #endif
 }
 
-void CloseReport(int fd)
+#ifdef _WIN32
+constexpr size_t g_winSecurityInfoSize = 256;
+struct WinSecurity {
+    SECURITY_DESCRIPTOR descriptor{};
+    alignas(ACL) BYTE aclBuffer[sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE]{};
+    alignas(TOKEN_USER) BYTE tokenUser[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
+    SECURITY_ATTRIBUTES attributes{};
+    PSID sid = nullptr;
+    bool ready = false;
+};
+
+WinSecurity g_security;
+
+bool PrepareWinSecurity()
+{
+    g_security = WinSecurity{};
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    DWORD needed = 0;
+    const DWORD tokenSize = static_cast<DWORD>(sizeof(g_security.tokenUser));
+    const BOOL gotToken = GetTokenInformation(token, TokenUser, g_security.tokenUser, tokenSize, &needed);
+    (void)CloseHandle(token);
+    if (!gotToken || needed > tokenSize) {
+        return false;
+    }
+    PSID sid = reinterpret_cast<TOKEN_USER *>(g_security.tokenUser)->User.Sid;
+    if (sid == nullptr || !IsValidSid(sid)) {
+        return false;
+    }
+    auto *acl = reinterpret_cast<ACL *>(g_security.aclBuffer);
+    if (!InitializeSecurityDescriptor(&g_security.descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&g_security.descriptor, sid, FALSE) ||
+        !InitializeAcl(acl, static_cast<DWORD>(sizeof(g_security.aclBuffer)), ACL_REVISION) ||
+        !AddAccessAllowedAce(acl, ACL_REVISION, FILE_ALL_ACCESS, sid) ||
+        !SetSecurityDescriptorDacl(&g_security.descriptor, TRUE, acl, FALSE) ||
+        !SetSecurityDescriptorControl(&g_security.descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) {
+        g_security = WinSecurity{};
+        return false;
+    }
+    g_security.attributes.nLength = sizeof(SECURITY_ATTRIBUTES);
+    g_security.attributes.lpSecurityDescriptor = &g_security.descriptor;
+    g_security.attributes.bInheritHandle = FALSE;
+    g_security.sid = sid;
+    g_security.ready = true;
+    return true;
+}
+
+bool VerifyWinOwner(HANDLE handle)
+{
+    if (!g_security.ready || g_security.sid == nullptr) {
+        return false;
+    }
+    constexpr size_t securityInfoAlign = 8;
+    alignas(securityInfoAlign) BYTE buffer[g_winSecurityInfoSize]{};
+    DWORD needed = 0;
+    if (!GetKernelObjectSecurity(handle, OWNER_SECURITY_INFORMATION, buffer, sizeof(buffer), &needed)) {
+        return false;
+    }
+    PSID owner = nullptr;
+    BOOL defaulted = FALSE;
+    if (!GetSecurityDescriptorOwner(reinterpret_cast<PSECURITY_DESCRIPTOR>(buffer), &owner, &defaulted) ||
+        owner == nullptr) {
+        return false;
+    }
+    return EqualSid(owner, g_security.sid) != FALSE;
+}
+
+bool ValidateWinObject(HANDLE handle, bool expectedDirectory)
+{
+    if (!g_security.ready) {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info)) {
+        return false;
+    }
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return false;
+    }
+    const bool isDirectory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (isDirectory != expectedDirectory) {
+        return false;
+    }
+    if (!expectedDirectory && info.nNumberOfLinks != 1) {
+        return false;
+    }
+    if (!VerifyWinOwner(handle)) {
+        return false;
+    }
+    return SetKernelObjectSecurity(handle,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, &g_security.descriptor) != FALSE;
+}
+
+ReportHandle OpenReport(const char *file)
+{
+    if (file == nullptr || file[0] == '\0' || !g_security.ready) {
+        return INVALID_HANDLE_VALUE;
+    }
+    const HANDLE handle = CreateFileA(file,
+        FILE_APPEND_DATA | READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        &g_security.attributes, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!ValidateWinObject(handle, false)) {
+        (void)CloseHandle(handle);
+        return INVALID_HANDLE_VALUE;
+    }
+    return handle;
+}
+#endif
+
+void CloseReport(ReportHandle handle)
 {
 #ifdef __linux__
-    (void)close(fd);
+    (void)close(handle);
 #else
-    (void)_close(fd);
+    (void)CloseHandle(handle);
 #endif
 }
 
-void WriteText(int fd, const char *text)
+void WriteText(ReportHandle handle, const char *text)
 {
 #ifdef __linux__
-    const auto written = write(fd, text, std::strlen(text));
+    const auto written = write(handle, text, std::strlen(text));
 #else
-    const auto written = _write(fd, text, static_cast<unsigned int>(std::strlen(text)));
+    DWORD written = 0;
+    (void)WriteFile(handle, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
 #endif
     (void)written;
 }
 
 constexpr unsigned int g_decimalBase = 10;
-void WriteNumber(int fd, uintptr_t value, unsigned int radix = g_decimalBase)
+void WriteNumber(ReportHandle handle, uintptr_t value, unsigned int radix = g_decimalBase)
 {
     constexpr char digits[] = "0123456789abcdef";
     char buffer[std::numeric_limits<uintptr_t>::digits10 + 2]{};
@@ -137,22 +257,19 @@ void WriteNumber(int fd, uintptr_t value, unsigned int radix = g_decimalBase)
         buffer[--pos] = digits[value % radix];
         value /= radix;
     } while (value != 0);
-    WriteText(fd, buffer + pos);
+    WriteText(handle, buffer + pos);
 }
 
-void WriteCompanionLogs(const char *messages, const char *kernel)
+void WriteCompanionLogs(ReportHandle messageFd, ReportHandle kernelFd)
 {
-    const int messageFd = OpenReport(messages);
-    if (messageFd >= 0) {
+    if (IsValidReport(messageFd)) {
         g_messages.Visit([messageFd](size_t bytes) {
             WriteText(messageFd, "Received RPC bytes: ");
             WriteNumber(messageFd, bytes);
             WriteText(messageFd, "\n");
         });
-        CloseReport(messageFd);
     }
-    const int kernelFd = OpenReport(kernel);
-    if (kernelFd >= 0) {
+    if (IsValidReport(kernelFd)) {
         const auto threadTag = CompilerThreadTag();
         g_compilerEvents.Visit([kernelFd, threadTag](size_t event) {
             if ((event & ~g_eventMask) != threadTag) {
@@ -166,7 +283,6 @@ void WriteCompanionLogs(const char *messages, const char *kernel)
                 WriteText(kernelFd, (event & 1) != 0 ? " state: start\n" : " state: end\n");
             }
         });
-        CloseReport(kernelFd);
     }
 }
 #endif
@@ -174,12 +290,12 @@ void WriteCompanionLogs(const char *messages, const char *kernel)
 #ifdef __linux__
 // Resolve immutable paths and module names before installing the handlers.
 // The files themselves must be opened at crash time to respect log rotation.
-constexpr size_t g_pathSize = ark::LOG_PATH_MAX + sizeof("/.log/messageInfo.txt");
+constexpr size_t PATH_SIZE = ark::LOG_PATH_MAX + sizeof("/.log");
+constexpr char CRASH_DUMP_NAME[] = "crash.dump";
+constexpr char MESSAGE_LOG_NAME[] = "messageInfo.txt";
+constexpr char KERNEL_LOG_NAME[] = "kernelLog.txt";
 struct CrashPaths {
-    char directory[g_pathSize]{};
-    char dump[g_pathSize]{};
-    char messages[g_pathSize]{};
-    char kernel[g_pathSize]{};
+    char directory[PATH_SIZE]{};
 };
 
 CrashPaths g_paths;
@@ -283,56 +399,147 @@ void WriteStack(int fd, const ucontext_t &context)
 #endif
 }
 
+int OpenCrashDirectory()
+{
+    if (g_paths.directory[0] == '\0') {
+        return -1;
+    }
+    (void)mkdir(g_paths.directory, S_IRWXU);
+    const int dirFd = open(g_paths.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dirFd < 0) {
+        return -1;
+    }
+    struct stat info {};
+    if (fstat(dirFd, &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != geteuid()) {
+        (void)close(dirFd);
+        return -1;
+    }
+    if (fchmod(dirFd, S_IRWXU) != 0) {
+        (void)close(dirFd);
+        return -1;
+    }
+    return dirFd;
+}
+
+int OpenReportAt(int dirFd, const char *name)
+{
+    const int fd = openat(dirFd, name,
+        O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        return -1;
+    }
+    struct stat info {};
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() || info.st_nlink != 1) {
+        (void)close(fd);
+        return -1;
+    }
+    if (fchmod(fd, S_IRUSR | S_IWUSR) != 0) {
+        (void)close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 void SignalHandler(int sig, siginfo_t *, void *context)
 {
-    constexpr mode_t directoryMode = S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH;
-    (void)mkdir(g_paths.directory, directoryMode);
-    const int fd = OpenReport(g_paths.dump);
-    if (fd >= 0) {
-        WriteText(fd, sig == SIGSEGV ? "LSPServer has received a SIGSEGV signal. The crash stack is as follows:\n" :
-                                      "LSPServer has received a SIGABRT signal. The crash stack is as follows:\n");
-        WriteStack(fd, *static_cast<const ucontext_t *>(context));
-        CloseReport(fd);
+    const int dirFd = OpenCrashDirectory();
+    if (dirFd >= 0) {
+        const int fd = OpenReportAt(dirFd, CRASH_DUMP_NAME);
+        if (fd >= 0) {
+            WriteText(fd, sig == SIGSEGV ?
+                            "LSPServer has received a SIGSEGV signal. The crash stack is as follows:\n" :
+                            "LSPServer has received a SIGABRT signal. The crash stack is as follows:\n");
+            WriteStack(fd, *static_cast<const ucontext_t *>(context));
+            CloseReport(fd);
+        }
+        const int messageFd = OpenReportAt(dirFd, MESSAGE_LOG_NAME);
+        const int kernelFd = OpenReportAt(dirFd, KERNEL_LOG_NAME);
+        WriteCompanionLogs(messageFd, kernelFd);
+        if (messageFd >= 0) {
+            CloseReport(messageFd);
+        }
+        if (kernelFd >= 0) {
+            CloseReport(kernelFd);
+        }
+        (void)close(dirFd);
     }
-    WriteCompanionLogs(g_paths.messages, g_paths.kernel);
     _exit(EXIT_FAILURE);
 }
 #elif defined(_WIN32)
-std::string ReportException(const LPEXCEPTION_POINTERS &lpExceptionInfo)
+constexpr size_t g_winPathSize = ark::LOG_PATH_MAX + sizeof("/.log/messageInfo.txt");
+constexpr char g_crashDumpName[] = "crash.dump";
+constexpr char g_messageLogName[] = "messageInfo.txt";
+constexpr char g_kernelLogName[] = "kernelLog.txt";
+struct CrashPaths {
+    char directory[g_winPathSize]{};
+    char crashDump[g_winPathSize]{};
+    char messageLog[g_winPathSize]{};
+    char kernelLog[g_winPathSize]{};
+};
+
+CrashPaths g_paths;
+
+HANDLE OpenCrashDirectory()
 {
-    std::string exceptionReason = "Exception(" + std::to_string(lpExceptionInfo->ExceptionRecord->ExceptionCode) + "):";
+    if (g_paths.directory[0] == '\0' || !g_security.ready) {
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!CreateDirectoryA(g_paths.directory, &g_security.attributes) &&
+        GetLastError() != ERROR_ALREADY_EXISTS) {
+        return INVALID_HANDLE_VALUE;
+    }
+    const HANDLE handle = CreateFileA(g_paths.directory,
+        FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!ValidateWinObject(handle, true)) {
+        (void)CloseHandle(handle);
+        return INVALID_HANDLE_VALUE;
+    }
+    return handle;
+}
+
+bool CopyPath(char *destination, size_t capacity, const std::string &source)
+{
+    if (source.empty() || source.size() >= capacity || source.find('\0') != std::string::npos) {
+        return false;
+    }
+    (void)source.copy(destination, source.size());
+    destination[source.size()] = '\0';
+    return true;
+}
+
+const char *ReportException(const LPEXCEPTION_POINTERS &lpExceptionInfo)
+{
+    if (lpExceptionInfo == nullptr || lpExceptionInfo->ExceptionRecord == nullptr) {
+        return "Unknown exception";
+    }
     switch (lpExceptionInfo->ExceptionRecord->ExceptionCode) {
         case EXCEPTION_ACCESS_VIOLATION:
-            exceptionReason = "Access violation";
-            break;
+            return "Access violation";
+        case EXCEPTION_IN_PAGE_ERROR:
+            return "Exception: In page error";
         case EXCEPTION_BREAKPOINT:
-            exceptionReason = "Exception: Breakpoint";
-            break;
+            return "Exception: Breakpoint";
         case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
-            exceptionReason = "Exception: Array index out of bounds";
-            break;
+            return "Exception: Array index out of bounds";
         case EXCEPTION_STACK_OVERFLOW:
-            exceptionReason = "Exception: Stack overflow";
-            break;
+            return "Exception: Stack overflow";
         case EXCEPTION_PRIV_INSTRUCTION:
-            exceptionReason = "Exception: General Protection Fault";
-            break;
+            return "Exception: General Protection Fault";
         case EXCEPTION_ILLEGAL_INSTRUCTION:
-            exceptionReason = "Exception: Illegal instruction in program";
-            break;
+            return "Exception: Illegal instruction in program";
         case EXCEPTION_INT_OVERFLOW:
-            exceptionReason = "Exception: Integer overflow";
-            break;
+            return "Exception: Integer overflow";
         case EXCEPTION_INT_DIVIDE_BY_ZERO:
-            exceptionReason = "Exception: Integer division by zero";
-            break;
+            return "Exception: Integer division by zero";
         case EXCEPTION_FLT_UNDERFLOW:
-            exceptionReason = "Exception: Floating point value underflow";
-            break;
+            return "Exception: Floating point value underflow";
         default:
-            exceptionReason = "Unknown exception";
+            return "Unknown exception";
     }
-    return exceptionReason;
 }
 
 void InitStack(DWORD &dwImageType, STACKFRAME64 &frame, const CONTEXT &context)
@@ -365,6 +572,54 @@ void InitStack(DWORD &dwImageType, STACKFRAME64 &frame, const CONTEXT &context)
 #else
 #error "Platform not supported!"
 #endif
+}
+
+bool ShouldReportException(const EXCEPTION_RECORD *record)
+{
+    if (record == nullptr) {
+        return false;
+    }
+    switch (record->ExceptionCode) {
+        case EXCEPTION_BREAKPOINT:
+        case EXCEPTION_ACCESS_VIOLATION:
+        case EXCEPTION_IN_PAGE_ERROR:
+            return true;
+        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
+        case EXCEPTION_STACK_OVERFLOW:
+        case EXCEPTION_PRIV_INSTRUCTION:
+        case EXCEPTION_ILLEGAL_INSTRUCTION:
+        case EXCEPTION_INT_OVERFLOW:
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:
+        case EXCEPTION_FLT_UNDERFLOW:
+        case EXCEPTION_FLT_OVERFLOW:
+        case EXCEPTION_FLT_DIVIDE_BY_ZERO:
+        case EXCEPTION_FLT_STACK_CHECK:
+        case EXCEPTION_DATATYPE_MISALIGNMENT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void WriteWindowsStack(ReportHandle dump, const EXCEPTION_POINTERS *info)
+{
+    constexpr unsigned int hexBase = 16;
+    DWORD imageType = IMAGE_FILE_MACHINE_I386;
+    STACKFRAME64 frame{};
+    InitStack(imageType, frame, *info->ContextRecord);
+    WriteText(dump, "stack[0]:0x");
+    WriteNumber(dump, static_cast<uintptr_t>(frame.AddrPC.Offset), hexBase);
+    WriteText(dump, "\n");
+    constexpr unsigned int maxFrames = 32;
+    void *frames[maxFrames]{};
+    const USHORT captured = CaptureStackBackTrace(0, maxFrames, frames, nullptr);
+    for (USHORT i = 0; i < captured; ++i) {
+        WriteText(dump, "stack[");
+        WriteNumber(dump, static_cast<uintptr_t>(i) + 1);
+        WriteText(dump, "]:0x");
+        WriteNumber(dump, reinterpret_cast<uintptr_t>(frames[i]), hexBase);
+        WriteText(dump, "\n");
+    }
 }
 #endif
 } // namespace
@@ -402,11 +657,15 @@ void CrashReporter::RegisterHandlers()
     if (g_recording.exchange(true)) {
         return;
     }
-    const auto directory = Cangjie::FileUtil::JoinPath(Logger::GetLogPath(), ".log");
-    (void)directory.copy(g_paths.directory, g_pathSize - 1);
-    (void)(directory + "/crash.dump").copy(g_paths.dump, g_pathSize - 1);
-    (void)(directory + "/messageInfo.txt").copy(g_paths.messages, g_pathSize - 1);
-    (void)(directory + "/kernelLog.txt").copy(g_paths.kernel, g_pathSize - 1);
+    const auto root = Logger::GetLogPath();
+    g_paths.directory[0] = '\0';
+    if (!root.empty() && root.find('\0') == std::string::npos) {
+        const auto directory = Cangjie::FileUtil::JoinPath(root, ".log");
+        if (!directory.empty() && directory.size() < PATH_SIZE && directory.find('\0') == std::string::npos) {
+            (void)directory.copy(g_paths.directory, directory.size());
+            g_paths.directory[directory.size()] = '\0';
+        }
+    }
     (void)dl_iterate_phdr(SaveCodeRanges, nullptr);
     struct sigaction pipeAction {};
     pipeAction.sa_handler = SIG_IGN;
@@ -423,59 +682,60 @@ void CrashReporter::RegisterHandlers()
 #elif defined(_WIN32)
 LONG WINAPI VectoredExceptionHandler(PEXCEPTION_POINTERS pExceptionInfo)
 {
-    std::string baseDir = ark::Logger::GetLogPath();
-    std::string dotLogDir = Cangjie::FileUtil::JoinPath(baseDir, ".log");
-    (void)Cangjie::FileUtil::CreateDirs(dotLogDir + ark::FILE_SEPARATOR);
-    WriteCompanionLogs((dotLogDir + ark::FILE_SEPARATOR + "messageInfo.txt").c_str(),
-        (dotLogDir + ark::FILE_SEPARATOR + "kernelLog.txt").c_str());
-    std::ofstream ofs{dotLogDir + ark::FILE_SEPARATOR + "crash.dump", std::ios::app};
-    std::stringstream log;
-    const int maxNameLength = 500;
-    auto reason = ReportException(pExceptionInfo);
-    log << "LSPServer has received " + reason + " Exception. The crash stack is as follows:" << std::endl;
-    HANDLE hProcess = GetCurrentProcess();
-    CONTEXT context = *(pExceptionInfo->ContextRecord);
-    if (!SymInitialize(hProcess, NULL, TRUE)) {
-        return EXCEPTION_EXECUTE_HANDLER;
+    static std::atomic_flag handling = ATOMIC_FLAG_INIT;
+    if (handling.test_and_set(std::memory_order_acquire)) {
+        return EXCEPTION_CONTINUE_SEARCH;
     }
-    DWORD dwImageType = IMAGE_FILE_MACHINE_I386;
-    STACKFRAME64 frame;
-    InitStack(dwImageType, frame, context);
-    int index = 0;
-    while (true) {
-        if (StackWalk64(dwImageType, hProcess, GetCurrentThread(), &frame, &context, NULL, SymFunctionTableAccess64,
-                        SymGetModuleBase64, nullptr)) {
-            std::stringstream ss;
-            ss << "stack[" << index << "]:0x" << std::hex << frame.AddrPC.Offset << "  0x" << std::hex
-            << frame.AddrFrame.Offset << std::endl;
-            log << Logger::Instance().LogInfo(ark::MessageType::MSG_ERROR, ss.str());
-            index++;
-        } else {
-            break;
-        }
-        if (frame.AddrFrame.Offset == 0) {
-            break;
-        }
-        BYTE symbolBuffer[sizeof(IMAGEHLP_SYMBOL64) + maxNameLength];
-        IMAGEHLP_SYMBOL64 *pSymbol = reinterpret_cast<IMAGEHLP_SYMBOL64 *>(symbolBuffer);
-        pSymbol->SizeOfStruct = sizeof(symbolBuffer);
-        pSymbol->MaxNameLength = maxNameLength;
-        DWORD64 dwDisplament = 0;
-        if (SymGetSymFromAddr(hProcess, frame.AddrPC.Offset, &dwDisplament, pSymbol)) {
-            std::stringstream ss;
-            ss << "symbol:" << pSymbol->Name << std::endl;
-            log << Logger::Instance().LogInfo(ark::MessageType::MSG_ERROR, ss.str());
+    if (pExceptionInfo == nullptr || pExceptionInfo->ExceptionRecord == nullptr ||
+        pExceptionInfo->ContextRecord == nullptr || !ShouldReportException(pExceptionInfo->ExceptionRecord)) {
+        handling.clear(std::memory_order_release);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    const char *reason = ReportException(pExceptionInfo);
+    if (g_paths.directory[0] != '\0' && g_security.ready) {
+        const HANDLE directoryHandle = OpenCrashDirectory();
+        if (directoryHandle != INVALID_HANDLE_VALUE) {
+            const ReportHandle dump = OpenReport(g_paths.crashDump);
+            if (IsValidReport(dump)) {
+                WriteText(dump, "LSPServer has received ");
+                WriteText(dump, reason);
+                WriteText(dump, " Exception. The crash stack is as follows:\n");
+                WriteWindowsStack(dump, pExceptionInfo);
+                CloseReport(dump);
+            }
+            const ReportHandle messageFd = OpenReport(g_paths.messageLog);
+            const ReportHandle kernelFd = OpenReport(g_paths.kernelLog);
+            WriteCompanionLogs(messageFd, kernelFd);
+            if (IsValidReport(messageFd)) {
+                CloseReport(messageFd);
+            }
+            if (IsValidReport(kernelFd)) {
+                CloseReport(kernelFd);
+            }
+            (void)CloseHandle(directoryHandle);
         }
     }
-    ofs << log.str();
-    ofs.close();
-    SymCleanup(hProcess);
-    return EXCEPTION_EXECUTE_HANDLER;
+    handling.clear(std::memory_order_release);
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 void CrashReporter::RegisterHandlers()
 {
     if (!g_recording.exchange(true)) {
+        g_paths = CrashPaths{};
+        (void)PrepareWinSecurity();
+        const auto root = Logger::GetLogPath();
+        if (!root.empty() && root.find('\0') == std::string::npos) {
+            const auto directory = Cangjie::FileUtil::JoinPath(root, ".log");
+            if (CopyPath(g_paths.directory, sizeof(g_paths.directory), directory)) {
+                (void)CopyPath(g_paths.crashDump, sizeof(g_paths.crashDump),
+                    Cangjie::FileUtil::JoinPath(directory, g_crashDumpName));
+                (void)CopyPath(g_paths.messageLog, sizeof(g_paths.messageLog),
+                    Cangjie::FileUtil::JoinPath(directory, g_messageLogName));
+                (void)CopyPath(g_paths.kernelLog, sizeof(g_paths.kernelLog),
+                    Cangjie::FileUtil::JoinPath(directory, g_kernelLogName));
+            }
+        }
         AddVectoredExceptionHandler(0, VectoredExceptionHandler);
     }
 }
