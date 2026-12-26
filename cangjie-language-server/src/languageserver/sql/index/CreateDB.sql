@@ -9,12 +9,13 @@
 #include "../Prologue.inc.sql"
 
 #define DATABASE_MAGIC 0xDB2012
-#define DATABASE_VERSION 15
+#define DATABASE_VERSION 16
 
 
 #define LINE(Location) ((Location) >> 12)
 #define COLUMN(Location) ((Location) & 4095)
-#define LOCATION(Line, Column) (((Line) << 12) | (Column))
+/* Offsets are added to the packed start position. A column delta may be negative. */
+#define LOCATION(Line, Column) (((Line) << 12) + (Column))
 
 
 SQL(
@@ -536,7 +537,7 @@ SQL(
     InterfaceName TEXT NOT NULL,
     PackageName TEXT,
     PRIMARY KEY(
-      SymbolID
+      SymbolID, ExtendSymbolID
     )
   ) WITHOUT ROWID;
 
@@ -567,7 +568,7 @@ SQL(
   CREATE TRIGGER extends_instead_of_insert
   INSTEAD OF INSERT ON extends FOR EACH ROW
   BEGIN
-    INSERT INTO _extends VALUES(
+    INSERT OR REPLACE INTO _extends VALUES(
       NEW.ExtendSymbolID,
       NEW.SymbolID,
       NEW.Modifier,

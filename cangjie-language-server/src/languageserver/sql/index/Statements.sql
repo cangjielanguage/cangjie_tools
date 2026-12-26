@@ -408,7 +408,7 @@ SQL(InsertFilesRelation,
 );
 
 SQL(InsertExtend,
-  INSERT OR IGNORE INTO extends VALUES(
+  INSERT OR REPLACE INTO extends VALUES(
     :ExtendSymbolID,
     :SymbolID,
     :Modifier,
@@ -419,7 +419,7 @@ SQL(InsertExtend,
 );
 
 SQL(MultiInsertExtendsHead,
-  INSERT OR IGNORE INTO extends VALUES
+  INSERT OR REPLACE INTO extends VALUES
 );
 
 SQL(MultiInsertExtendsValue,
