@@ -288,6 +288,9 @@ std::string AddPercentAfterEachUTF8Char(const std::string& input)
             continue;
         }
 
+        if (c == '%' || c == '_' || c == '!') {
+            result += '!';
+        }
         result.append(input.substr(i, charLen));
         result += '%';
         i += charLen;
@@ -712,10 +715,21 @@ dberr_no IndexDatabase::GetMatchingSymbols(
         patternStream << '"' << token << '"' << '*' << ' ';
     });
     std::string pattern = patternStream.str();
+    // The FTS tokenizer only indexes ASCII words. Preserve literal operators and Unicode names.
+    bool literal = pattern.empty() || std::any_of(query.begin(), query.end(), [](unsigned char c) {
+        return c >= 0x80;
+    });
+    if (literal) {
+        if (query.empty()) {
+            return 0;
+        }
+        pattern = query;
+    }
 #ifndef NO_EXCEPTIONS
     try {
 #endif
-        Use (sql::SelectMatchingSymbols).execute(sqldb::with(pattern, flags, scope), [&](sqldb::Result row) {
+        auto &statement = Use(literal ? sql::SelectSymbolsByLiteralName : sql::SelectMatchingSymbols);
+        statement.execute(sqldb::with(pattern, flags, scope), [&](sqldb::Result row) {
             Symbol resSym;
             if (PopulateSymbolWithRank(row, resSym)) {
                 return true;
