@@ -32,6 +32,7 @@ void ProcessInterpolationDoc(const Doc& doc, std::vector<const Doc*>& pending,
         case DocType::HARDLINE:
         case DocType::SEPARATE:
         case DocType::SOFTLINE_WITH_SPACE:
+            // Flattened statements need a semicolon unless the preceding node already emitted one.
             if (doc.breakKind == BreakKind::STATEMENT && !result.empty() && result.back() != ';') {
                 result += ';';
             }
