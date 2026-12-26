@@ -577,22 +577,38 @@ int HoverImpl::FindHover(const ArkAST &ast, Hover &result, Cangjie::Position pos
         return -1;
     }
     Token curToken = ast.tokens[index];
+    auto hoverSyms = syms;
+    std::string hoverQuery = query;
+    bool mappedMacroInput = false;
     if (auto mee = DynamicCast<MacroExpandExpr*>(syms[0]->node)) {
-        bool isInvalid = mee->invocation.leftParenPos <= curToken.Begin() &&
+        bool isInMacroInput = mee->invocation.leftParenPos <= curToken.Begin() &&
             curToken.End() <= mee->invocation.rightParenPos;
-        if (isInvalid) {
-            Trace::Wlog("no hover info in macro expand expr");
-            return -1;
+        if (isInMacroInput) {
+            auto semaPos = mee->GetMacroCallNewPos(curToken.Begin());
+            if (semaPos.IsZero()) {
+                Trace::Wlog("failed to map macro input position for hover");
+                return -1;
+            }
+            hoverQuery = "_ = (" + std::to_string(semaPos.fileID) + ", " +
+                std::to_string(semaPos.line) + ", " + std::to_string(semaPos.column) + ")";
+            hoverSyms = SearchContext(ast.packageInstance->ctx, hoverQuery);
+            if (hoverSyms.empty()) {
+                Trace::Wlog("no semantic node found for macro input hover");
+                return -1;
+            }
+            mappedMacroInput = true;
         }
     }
     // LCOV_EXCL_STOP
     bool isMarkPosition = !syms[0] || IsMarkPos(syms[0]->node, pos);
     if (isMarkPosition) { return -1; }
-    std::vector<Ptr<Decl> > decls = ast.FindRealDecl(ast, syms, query, pos, {true, false});
+    std::vector<Ptr<Decl> > decls = mappedMacroInput
+        ? ast.FindRealDecl(ast, hoverSyms, hoverQuery)
+        : ast.FindRealDecl(ast, syms, query, pos, {true, false});
     bool isDeclEmpty = decls.empty() || decls[0] == nullptr;
     Ptr<Decl> decl;
     if (isDeclEmpty) {
-        LocateDefinition4Import::getImportDecl(syms, ast, pos, decl);
+        LocateDefinition4Import::getImportDecl(hoverSyms, ast, pos, decl);
         if (!decl) {
             logger.LogMessage(MessageType::MSG_WARNING, "the decl is null.");
             return -1;
