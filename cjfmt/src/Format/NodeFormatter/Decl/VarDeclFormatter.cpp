@@ -17,14 +17,13 @@ void VarDeclFormatter::ASTToDoc(Doc& doc, Ptr<Cangjie::AST::Node> node, int leve
     AddVarDecl(doc, *varDecl, level, funcOptions);
 }
 
-void VarDeclFormatter::AddVarDecl(Doc& doc, const Cangjie::AST::VarDecl& varDecl, int level, FuncOptions funcOptions)
+void VarDeclFormatter::AddVarDecl(Doc& outer, const Cangjie::AST::VarDecl& varDecl, int level, FuncOptions funcOptions)
 {
-    doc.type = DocType::CONCAT;
-    doc.indent = level;
-
-    if (!varDecl.annotations.empty()) {
-        astToFormatSource.AddAnnotations(doc, varDecl.annotations, level);
-    }
+    outer.type = DocType::CONCAT;
+    outer.indent = level;
+    astToFormatSource.AddAnnotations(outer, varDecl.annotations, level);
+    auto& doc = varDecl.initializer && !varDecl.annotations.empty() ?
+        outer.members.emplace_back(DocType::CONCAT, level, "") : outer;
     astToFormatSource.AddModifier(doc, varDecl.modifiers, level);
     if (!funcOptions.patternOrEnum) {
         doc.members.emplace_back(DocType::STRING, level, varDecl.isVar ? "var " : varDecl.isConst ? "" : "let ");
