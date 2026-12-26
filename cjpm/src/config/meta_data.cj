@@ -56,7 +56,7 @@ const MAX_SIZE_OF_TAG = 5
 
 // Regex used for checking url
 const WINDOWS_LOCAL_FILE_REGEX = "^[A-Za-z]:.+$"
-const URL_WITH_SPACE = "^.*\\s+.*$"
+const URL_WITH_SPACE = "\\s"
 
 // Default organization name
 public const DEFAULT_ORGANIZATION: String = "default"
@@ -366,9 +366,17 @@ public func checkLegalUrl(url: String): Bool {
         Regex(WINDOWS_LOCAL_FILE_REGEX).matches(url)
 }
 
-public func checkSafeUrl(url: String): Bool {
-    return !url.startsWith("-") && !url.contains("`") &&
-        !url.contains("--upload-pack=") && !Regex(URL_WITH_SPACE).matches(url)
+public func checkSafeUrl(url: String, localPath!: Bool = false): Bool {
+    return !url.startsWith("-") && !url.contains("`") && !url.contains("--upload-pack=") &&
+        Regex("[\\x00-\\x1f\\x7f]").find(url).isNone() &&
+        (localPath || Regex(URL_WITH_SPACE).find(url).isNone())
+}
+
+public func checkGitSource(url: String): Bool {
+    let relative = !url.contains(":")
+    let localPath = relative || url.startsWith("/") || url.startsWith("\\\\") ||
+        Regex(WINDOWS_LOCAL_FILE_REGEX).matches(url)
+    return !url.isEmpty() && (relative || checkLegalUrl(url)) && checkSafeUrl(url, localPath: localPath)
 }
 
 public func checkBundleName(val: String, nameType: String): Bool {

@@ -12,11 +12,8 @@ import std.fs.*
 import std.regex.*
 import cjpm.config.*
 
-const WINDOWS_LOCAL_FILE_REGEX = "^[A-Za-z]:.+$"
-const URL_WITH_SPACE = "^.*\\s+.*$"
-
 public class GitCli {
-    func clearMismatchedOrigin(path: Path, url: String): Bool {
+    func clearMismatchedCheckout(path: Path, url: String, commit: String): Bool {
         let (ok, origin, _) = execWithOutput("git", ArrayList<String>([
             "--git-dir=${path.join(".git")}", "config", "--local", "--get", "remote.origin.url"
         ]))
@@ -24,7 +21,13 @@ public class GitCli {
             eprintln("Error: cannot read the origin of Git cache '${path}'")
             return false
         }
-        return origin.trimAscii() == url || deleteDirectory(path.toString())
+        if (origin.trimAscii() == url) {
+            let head = resolvedCommit(path.toString()) ?? return false
+            if (head == commit.toAsciiLower()) {
+                return true
+            }
+        }
+        return deleteDirectory(path.toString())
     }
 
     func resolvedCommit(path: String): ?String {
@@ -80,8 +83,8 @@ public class GitCli {
 
         // same as `git clone` but allows to fetch by commit hash
         let commands = [
-            "init", "remote add --no-tags origin ${url}",
-            "fetch --depth=1 -- origin ${hash}", "checkout --force ${hash} --"
+            ["init"], ["remote", "add", "--no-tags", "origin", url],
+            ["fetch", "--depth=1", "--", "origin", hash], ["checkout", "--force", hash, "--"]
         ]
         for (command in commands) {
             if (let Some(error) <- execAndGetError(command, env)) {
@@ -94,8 +97,8 @@ public class GitCli {
     }
 
     // Returns Some on failure.
-    func execAndGetError(command: String, env: EnvironmentBuilder): ?String {
-        let arguments = extractOptionByString(command)
+    func execAndGetError(command: Array<String>, env: EnvironmentBuilder): ?String {
+        let arguments = ArrayList<String>(command)
         let (success, outInfo, errInfo) = execWithOutput("git", arguments, envBuilder: env)
         if (success) {
             return Option.None
@@ -156,7 +159,7 @@ func prepareGitCachePath(storage: Path, name: String, commit: String, url: Strin
                 return None
             }
         }
-        if (directoryExists(path.toString()) && !GitCli().clearMismatchedOrigin(path, url)) {
+        if (directoryExists(path.toString()) && !GitCli().clearMismatchedCheckout(path, url, commit)) {
             return None
         }
         return path.toString()
@@ -176,14 +179,14 @@ public func downloadGitDep(name: String, v: DepInfo): ?(String, String, Bool) {
     }
 
     let url = v.git ?? return None
-    if (!checkSafeUrl(url)) {
+    if (!checkGitSource(url)) {
         eprintln("Error: invalid remote url: '${url}'")
         return None
     }
     let targetCommit = v.commitId ?? git.getCommitHashFromName(url, v.branch, v.tag) ?? return None
     let dependencyPath = prepareGitCachePath(gitStoragePath, swapOrgName(name), targetCommit, url) ?? return None
     if (directoryExists(dependencyPath)) {
-        return (dependencyPath, git.resolvedCommit(dependencyPath) ?? return None, false)
+        return (dependencyPath, targetCommit.toAsciiLower(), false)
     } else {
         try {
             Directory.create(dependencyPath, recursive: true)
