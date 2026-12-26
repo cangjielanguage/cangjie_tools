@@ -37,6 +37,16 @@ hyperlangExtension/
 
 ## Installation and Usage Guide:
 
+### Input Security
+
+HLE is designed for trusted inputs. Use only `.d.ts` and `.d.ets` files from sources you trust. If you supply a custom analyzer with `-j`, use only a script you trust: HLE executes it.
+
+HLE performs limited validation and does not comprehensively check or sanitize its inputs or verify the safety of its output. Successful generation does not mean the output is safe. Review the generated files, especially the Cangjie (`.cj`) source and any generated build configuration, before adding them to a project or compiling or running the generated code. Check that they contain only the expected bindings and build settings.
+
+### Known Limitations
+
+HLE does not support string-literal method names in `.d.ts` or `.d.ets` whose contents cannot be used as a Cangjie identifier, such as `"save draft"` or `"save-draft"`. HLE may not report an error during generation, but the generated source may not compile or may fail to call the intended ArkTS method. To use such a method from Cangjie, expose an ArkTS wrapper with a name that is valid in both languages and generate bindings for the wrapper.
+
 ### Build Preparation
 
 Below is a build guide for Ubuntu 22 environment.

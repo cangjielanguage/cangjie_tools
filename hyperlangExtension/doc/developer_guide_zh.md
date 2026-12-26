@@ -37,6 +37,16 @@ hyperlangExtension/
 
 ## 安装和使用指导：
 
+### 输入安全性
+
+HLE 按输入可信的前提设计。请仅使用来源可信的 `.d.ts` 和 `.d.ets` 文件。若通过 `-j` 指定自定义分析器，请仅使用可信的脚本，因为 HLE 会执行该脚本。
+
+HLE 只做有限的输入检查，不会对输入进行全面的安全检查或防御性处理，也不会验证生成物的安全性。生成成功不代表生成物安全。将生成文件加入项目，或编译、运行生成代码前，请人工复核生成文件，尤其是仓颉（`.cj`）源码和生成的构建配置，确认其中只包含预期的互操作代码和构建设置。
+
+### 已知限制
+
+HLE 不支持 `.d.ts` 或 `.d.ets` 中无法用作仓颉标识符的字符串字面量方法名，例如 `"save draft"` 或 `"save-draft"`。生成时不一定会报错，但生成的源码可能无法编译，也可能无法调用预期的 ArkTS 方法。如需从仓颉调用这类方法，请在 ArkTS 侧提供一个名称在两种语言中都合法的封装方法，并为该封装方法生成绑定。
+
 ### 构建准备
 
 以下是一个ubuntu22环境下的构建指导。
@@ -61,7 +71,7 @@ hyperlangExtension/
     [如何安装 Node.js](https://dev.nodejs.cn/learn/how-to-install-nodejs/)
 
     比如可以使用以下的命令安装：
-    
+
     ```sh
     # Download and install nvm:
     curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
