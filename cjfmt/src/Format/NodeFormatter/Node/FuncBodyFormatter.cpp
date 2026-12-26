@@ -66,14 +66,7 @@ void FuncBodyFormatter::AddFuncBodyIsLambda(
         Doc params(DocType::GROUP, level, "");
         params.layout = LayoutPolicy::LAMBDA_HEADER;
         for (auto& it : paramList->params) {
-            auto param = astToFormatSource.ASTToDoc(it.get(), level, funcOptions);
-            // This list owns the breaks between parameters. A parameter's
-            // leading soft line would duplicate the comma separator's break
-            // when the lambda body requires the compatibility layout.
-            if (!param.members.empty() && param.members.front().type == DocType::SOFTLINE) {
-                param.members.erase(param.members.begin());
-            }
-            params.members.emplace_back(std::move(param));
+            params.members.emplace_back(astToFormatSource.ASTToDoc(it.get(), level, funcOptions));
             if (it != paramList->params.back()) {
                 params.members.emplace_back(DocType::STRING, level, ",");
                 Doc separator(DocType::SOFTLINE_WITH_SPACE, level + 1, "");

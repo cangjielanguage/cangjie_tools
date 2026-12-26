@@ -63,7 +63,6 @@ void ImportSpecFormatter::AddImportSpec(Doc& doc, const Cangjie::AST::ImportSpec
         AddImportContent(doc, *it, level);
     }
     if (ic.rightCurlPos != INVALID_POSITION) {
-        doc.members.emplace_back(DocType::SOFTLINE, level + 1, "");
         doc.members.emplace_back(DocType::STRING, level, "}");
     }
 }
