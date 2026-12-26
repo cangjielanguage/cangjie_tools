@@ -138,7 +138,8 @@ void ArkASTWorker::StartTask(std::string name, std::function<void()> task,
     {
         std::lock_guard<std::mutex> lock(mutex);
 
-        if (name != "SemanticTokens" && name != "DocumentSymbol") {
+        // Only document updates can supersede pending work without losing a reply.
+        if (name.rfind("Update ", 0) == 0) {
             requests.erase(
                 std::remove_if(requests.begin(), requests.end(), [&name, &filePath](const Request& req) {
                     return req.name == name && req.filePath == filePath;
@@ -246,35 +247,13 @@ void ArkASTWorker::RunWithASTCache(
 
     auto task = [this, action = std::move(action), file, pos, name]() mutable {
         DoCompletionWithASTCache(name, file, pos, std::move(action));
-        if (Options::GetInstance().IsOptionSet("test")) {
-            return;
-        }
-        {
-            std::unique_lock<std::mutex> lock(completionMtx);
-            if (waitingCompletionTask != nullptr) {
-                std::thread thread(std::move(waitingCompletionTask));
-                waitingCompletionTask = nullptr;
-                thread.detach();
-            } else {
-                isCompleteRunning = false;
-            }
-        }
     };
 
     if (Options::GetInstance().IsOptionSet("test")) {
         std::thread thread(std::move(task));
         thread.join();
     } else {
-        // LCOV_EXCL_START
-        std::unique_lock<std::mutex> lock(completionMtx);
-        if (isCompleteRunning) {
-            waitingCompletionTask = std::move(task);
-        } else {
-            lock.unlock();
-            std::thread thread(std::move(task));
-            thread.detach();
-        }
-        // LCOV_EXCL_STOP
+        StartTask(name, std::move(task), NeedDiagnostics::YES, file);
     }
 }
 
@@ -326,10 +305,6 @@ bool ArkASTWorker::ParseAndInvokeWithASTCache(const std::string &name,
 void ArkASTWorker::DoCompletionWithASTCache(
     const std::string &name, const std::string &file, Position pos, std::function<void(InputsAndAST)> action)
 {
-    if (!Options::GetInstance().IsOptionSet("test")) {
-        std::unique_lock<std::mutex> lock(completionMtx);
-        isCompleteRunning = true;
-    }
     auto inputs =
         ParseInputs(file, this->callback->GetContentsByFile(file), this->callback->GetVersionByFile(file));
     std::string absName = Cangjie::FileUtil::Normalize(file);
@@ -344,9 +319,8 @@ void ArkASTWorker::DoCompletionWithASTCache(
         return;
     }
     int fileID = GetFileIDForCompletion(file);
-    if (fileID == -1) {
-        std::unique_lock<std::mutex> lock(completionMtx);
-        isCompleteRunning = false;
+    if (fileID <= 0) {
+        action(InputsAndAST{inputs, nullptr, "", false});
         return;
     }
     pos.fileID = static_cast<unsigned int>(fileID);
