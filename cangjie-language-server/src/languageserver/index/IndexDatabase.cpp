@@ -167,8 +167,9 @@ dberr_no PopulateSymbolWithRank(const sqldb::Result &row, Symbol &sym)
         sym.syscap, sym.pkgModifier, sym.curModule, sym.curMacroCall.fileUri, sym.curMacroCall.begin.line,
         sym.curMacroCall.begin.column, sym.curMacroCall.end.line, sym.curMacroCall.end.column, sym.cjdSignature,
         sym.rank);
-        sym.id = GetIDFromArray(idArray);
-    return true;
+    sym.idArray = idArray;
+    sym.id = GetIDFromArray(idArray);
+    return 0;
 }
 // LCOV_EXCL_STOP
 void PopulateComment(const sqldb::Result &row, Comment &comment)
@@ -727,10 +728,10 @@ dberr_no IndexDatabase::GetMatchingSymbols(
 #ifndef NO_EXCEPTIONS
     } catch (std::exception &ex) {
         std::cerr << "GetMatchingSymbols fail due to " << ex.what() << "\n";
-        return true;
+        return 1;
     }
 #endif
-    return true;
+    return 0;
 }
 // LCOV_EXCL_STOP
 dberr_no IndexDatabase::GetReferences(const SymbolID &id, RefKind kind,
@@ -1869,7 +1870,7 @@ dberr_no IndexDatabase::PopulateReferenceCount(Symbol &sym)
         return 1;
     }
 #endif
-    return true;
+    return 0;
 }
 
 sqldb::Statement &IndexDatabase::UseSelectConfig()

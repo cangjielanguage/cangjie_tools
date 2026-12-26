@@ -207,22 +207,19 @@ void BackgroundIndexDB::UpdateAll(const std::map<int, std::vector<std::string>> 
 void BackgroundIndexDB::FuzzyFind(const FuzzyFindRequest &req,
     std::function<void(const Symbol &)> callback) const
 {
-    size_t count = 0;
-    bool more = false;
-    uint32_t limit = req.limit.value_or(std::numeric_limits<uint32_t>::max());
+    uint32_t remaining = req.limit.value_or(std::numeric_limits<uint32_t>::max());
+    if (remaining == 0) {
+        return;
+    }
     db.GetMatchingSymbols(
         req.query,
         [&](const Symbol &sym) {
-            if (!req.anyScope &&
-               std::find(req.scopes.begin(), req.scopes.end(), sym.scope) != req.scopes.end()) {
+            if (!req.anyScope && !req.scopes.empty() &&
+                std::find(req.scopes.begin(), req.scopes.end(), sym.scope) == req.scopes.end()) {
                 return true;
             }
-            if (++count < limit) {
-              callback(sym);
-              return true;
-            }
-            more = true;
-            return false;
+            callback(sym);
+            return --remaining != 0;
         },
         (!req.anyScope && req.scopes.size() == 1)
                 ? std::optional<std::string>(req.scopes[0]) : std::nullopt,
