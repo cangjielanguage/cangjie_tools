@@ -19,7 +19,7 @@ const std::map<HprofData::ID, HprofData::Thread> HprofData::emptyThreads;
 const std::unordered_map<HprofData::ID, HprofData::Class> HprofData::emptyClasses;
 const std::map<HprofData::ID, HprofData::Instance> HprofData::emptyInstances;
 const std::unordered_map<HprofData::ID, HprofData::Array> HprofData::emptyArrays;
-const std::unordered_map<HprofData::ID, HprofData::Local> HprofData::emptyLocals;
+const std::unordered_multimap<HprofData::ID, HprofData::Local> HprofData::emptyLocals;
 const std::unordered_set<HprofData::ID> HprofData::emptyGlobals;
 const std::unordered_set<HprofData::ID> HprofData::emptyUnknown;
 const std::map<HprofData::u4, HprofData::Sample> HprofData::emptyCpuSamples;
@@ -223,11 +223,11 @@ void Hprof::ParseHeapDumpRootLocal(bool verbose)
     u4 frame = HprofParserBase::SwapEndian(*frameRec);
     m_parser->SetCurPos(m_parser->GetCurPos() + sizeof(u4));
 
-    m_data->locals[id] = { thread, frame };
+    m_data->locals.emplace(id, Local{thread, frame});
 
     if (verbose) {
         printf("[ROOT LOCAL@0x%zx] id = 0x%" PRIx64 ", thread idx = %u, frame = %u\n",
-            startPos, id, m_data->locals[id].thread, m_data->locals[id].frame);
+            startPos, id, thread, frame);
     }
 }
 

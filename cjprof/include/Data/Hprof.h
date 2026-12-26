@@ -81,7 +81,7 @@ public:
         return m_data ? m_data->arrays : HprofData::emptyArrays;
     }
 
-    const std::unordered_map<ID, Local> &GetLocalsRoots() const
+    const std::unordered_multimap<ID, Local> &GetLocalsRoots() const
     {
         return m_data ? m_data->locals : HprofData::emptyLocals;
     }

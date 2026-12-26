@@ -710,7 +710,9 @@ static std::string ReplaceTypeName(const std::string &mangled)
     std::string demangled = mangled;
     size_t pos = demangled.find(':');
     while (pos != std::string::npos) {
-        demangled.replace(pos, 1, "::");
+        if (pos + 1 == demangled.size() || demangled[pos + 1] != ':') {
+            demangled.replace(pos, 1, "::");
+        }
         pos = demangled.find(':', pos + 2);
     }
     return demangled;
@@ -1168,7 +1170,7 @@ static uint64_t GetRawHeapNameIndex(
 
 static void GetRawHeapNodeType(
     RawHeapSnapshot::Node& node,
-    const std::unordered_map<Hprof::ID, Hprof::Local>& locals,
+    const std::unordered_multimap<Hprof::ID, Hprof::Local>& locals,
     const std::unordered_set<Hprof::ID>& globals,
     const std::unordered_set<Hprof::ID>& unknown,
     const std::vector<uint8_t>& objKind,
@@ -1400,8 +1402,8 @@ static std::vector<cjprof::DominanceNode> BuildDominanceNodesFromHprof(const Hpr
         }
     }
     // Also add explicit roots from hprof
-    for (const auto& local : locals) {
-        auto it = idToIndex.find(local.first);
+    for (auto local = locals.begin(); local != locals.end(); local = locals.equal_range(local->first).second) {
+        auto it = idToIndex.find(local->first);
         if (it != idToIndex.end() && std::find(gcRoots.begin(), gcRoots.end(), it->second) == gcRoots.end()) {
             gcRoots.push_back(it->second);
         }
@@ -1667,7 +1669,7 @@ bool HeapAnalyzer::StartReportServer(int port)
             ci.name_id = cls.second.name;
             auto it = hprofStrings.find(cls.second.name);
             if (it != hprofStrings.end()) {
-                ci.class_name = it->second;
+                ci.class_name = ReplaceTypeName(it->second);
             }
             ci.size = cls.second.size;
             classInfos.push_back(ci);

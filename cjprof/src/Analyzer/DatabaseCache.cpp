@@ -22,8 +22,8 @@
 
 namespace cjprof {
 
-// Version 3 invalidates dominance trees produced by the previous solver.
-static constexpr uint32_t K_CACHE_FORMAT_VERSION = 3;
+// Version 4 invalidates caches with unnormalized names or incomplete local roots.
+static constexpr uint32_t K_CACHE_FORMAT_VERSION = 4;
 
 #pragma pack(push, 1)
 struct BinaryHeader
@@ -355,13 +355,19 @@ bool DatabaseCache::save(const std::string& heapFilePath,
 
 bool DatabaseCache::load(const std::string& heapFilePath,
                          const SourceFingerprint& sourceFp,
-                         SnapshotInfo& snapshot,
-                         std::vector<ClassInfo>& classes,
-                         std::vector<HeapObject>& objects,
-                         std::vector<GcRoot>& gcRoots,
-                         std::vector<DominanceNode>& dominanceNodes,
-                         StringTable& stringTable)
+                         SnapshotInfo& outSnapshot,
+                         std::vector<ClassInfo>& outClasses,
+                         std::vector<HeapObject>& outObjects,
+                         std::vector<GcRoot>& outGcRoots,
+                         std::vector<DominanceNode>& outDominanceNodes,
+                         StringTable& outStringTable)
 {
+    SnapshotInfo snapshot{};
+    std::vector<ClassInfo> classes{};
+    std::vector<HeapObject> objects{};
+    std::vector<GcRoot> gcRoots{};
+    std::vector<DominanceNode> dominanceNodes{};
+    StringTable stringTable{};
     std::string dbPath = getCachePath(heapFilePath);
     std::ifstream file(dbPath, std::ios::binary);
     if (!file) {
@@ -605,6 +611,12 @@ bool DatabaseCache::load(const std::string& heapFilePath,
 
     LOG_DEBUG("Binary cache loaded: {} (objects={}, refs={}, children={})",
         dbPath, objects.size(), header.refs_count, header.children_count);
+    outSnapshot = snapshot;
+    outClasses = std::move(classes);
+    outObjects = std::move(objects);
+    outGcRoots = std::move(gcRoots);
+    outDominanceNodes = std::move(dominanceNodes);
+    outStringTable = std::move(stringTable);
     return true;
 }
 

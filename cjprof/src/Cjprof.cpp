@@ -252,10 +252,6 @@ public:
             }
         }
 
-        if (gcRoots.empty()) {
-            return;
-        }
-
         const size_t totalNodes = n + 1;
         std::vector<uint8_t> visited(totalNodes, 0);
         std::vector<size_t> postOrder;
@@ -326,13 +322,13 @@ public:
             }
         }
 
+        insRetainedSizes = insShallowSizes;
         for (size_t po = 0; po < poSize; ++po) {
             if (po == entryPO) {
                 continue;
             }
             uint32_t v = postOrder[po];
             size_t u = v - 1;
-            insRetainedSizes[u] += insShallowSizes[u];
             if (idom[po] != entryPO) {
                 uint32_t parent = static_cast<uint32_t>(postOrder[idom[po]]);
                 if (parent != 0) {
@@ -368,7 +364,7 @@ public:
         visitedNodes.insert(currNodeIdx);
         currentPath.push_back(currNodeIdx);
 
-        if (insIsRoot[currNodeIdx] != 0) {
+        if (insIsRoot[currNodeIdx] != 0 || insIsPinned[currNodeIdx] != 0) {
             allPaths.push_back(currentPath);
         }
         for (size_t k = refOffsets[currNodeIdx]; k < refOffsets[currNodeIdx + 1]; ++k) {
@@ -395,7 +391,7 @@ public:
         std::queue<uint32_t> bfsQueue;
         for (size_t i = 0; i < n; ++i) {
             insDistances[i] = 0;
-            if (insIsRoot[i] != 0) {
+            if (insIsRoot[i] != 0 || insIsPinned[i] != 0) {
                 insDistances[i] = 1;
                 bfsQueue.push(static_cast<uint32_t>(i));
             }
