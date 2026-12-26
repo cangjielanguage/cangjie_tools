@@ -611,10 +611,6 @@ TEST(FindDeclUsageTest, FindDeclUsage_WithRename) {
 }
 
 namespace {
-struct DeclLessTy : Ty {
-    DeclLessTy() : Ty(TypeKind::TYPE_CLASS) {}
-    std::string String() const override { return "DeclLessTy"; }
-};
 struct FakeFuncTy : Ty {
     FakeFuncTy() : Ty(TypeKind::TYPE_FUNC) {}
     std::string String() const override { return "FakeFuncTy"; }
@@ -650,16 +646,21 @@ TEST(FindDeclUsageTest, CheckTypeEqual_ClassTyDeclCases)
 
     targetClass.identifier = "D";
     EXPECT_FALSE(CheckTypeEqual(srcTy, targetTy));
+}
 
-    ClassDecl otherClass;
-    otherClass.fullPackageName = "pkg";
-    otherClass.identifier = "C";
-    DeclLessTy missingDeclTy;
-    EXPECT_FALSE(CheckTypeEqual(srcTy, missingDeclTy));
-    EXPECT_FALSE(CheckTypeEqual(missingDeclTy, srcTy));
+TEST(FindDeclUsageTest, CheckTypeEqual_MissingAliasDecl)
+{
+    // Unlike ClassTy, TypeAliasTy has a mutable declaration pointer.
+    TypeAliasDecl alias;
+    TypeAliasTy withDecl("Alias", alias, {});
+    TypeAliasTy missingDecl("Alias", alias, {});
+    TypeAliasTy otherMissing("Alias", alias, {});
+    missingDecl.declPtr = nullptr;
+    otherMissing.declPtr = nullptr;
 
-    DeclLessTy otherMissing;
-    EXPECT_TRUE(CheckTypeEqual(missingDeclTy, otherMissing));
+    EXPECT_FALSE(CheckTypeEqual(withDecl, missingDecl));
+    EXPECT_FALSE(CheckTypeEqual(missingDecl, withDecl));
+    EXPECT_TRUE(CheckTypeEqual(missingDecl, otherMissing));
 }
 
 TEST(FindDeclUsageTest, CheckDeclEqual_ExtendDeclScenarios)
