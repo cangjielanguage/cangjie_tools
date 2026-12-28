@@ -84,7 +84,7 @@ static void AppendInterfaces(const CHIR::CustomTypeDef* def, std::vector<CHIR::C
     for (auto interface : def->GetImplementedInterfaceDefs()) {
         pending.push_back(interface);
     }
-    for (auto extend : def->GetExtends()) {
+    for (auto extend : def->GetDeclaredExtends()) {
         for (auto interface : extend->GetImplementedInterfaceDefs()) {
             pending.push_back(interface);
         }
