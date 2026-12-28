@@ -1019,7 +1019,11 @@ TEST_F(ProtocolTest, ToJSON_DocumentSymbol_IsolatesSiblingChildren)
     root.children = {first, second, leaf};
 
     json result;
-    ASSERT_TRUE(ToJSON(root, result));
+    json legacy;
+    ASSERT_TRUE(ToJSON(root, legacy));
+    EXPECT_EQ(legacy.at("children")[1].at("children").size(), 2u);
+    EXPECT_EQ(legacy.at("children")[2].at("children").size(), 2u);
+    ASSERT_TRUE(ToJSON(root, result, true));
     const auto &children = result.at("children");
     ASSERT_EQ(children.size(), 3u);
     ASSERT_EQ(children[0].at("children").size(), 1u);
@@ -1147,10 +1151,10 @@ TEST_F(ProtocolTest, ToJSON_CallHierarchyIncomingCall_ValidInput) {
     EXPECT_TRUE(result);
     EXPECT_EQ(reply["from"]["name"], "callingFunction");
     ASSERT_EQ(reply["fromRanges"].size(), 1u);
-    EXPECT_FALSE(reply["fromRanges"][0]["start"].contains("fileID"));
+    EXPECT_EQ(reply["fromRanges"][0]["start"]["fileID"], 1);
     EXPECT_EQ(reply["fromRanges"][0]["start"]["line"], 10);
     EXPECT_EQ(reply["fromRanges"][0]["start"]["character"], 5);
-    EXPECT_FALSE(reply["fromRanges"][0]["end"].contains("fileID"));
+    EXPECT_EQ(reply["fromRanges"][0]["end"]["fileID"], 1);
     EXPECT_EQ(reply["fromRanges"][0]["end"]["line"], 10);
     EXPECT_EQ(reply["fromRanges"][0]["end"]["character"], 15);
 }
@@ -1814,8 +1818,8 @@ TEST_F(ProtocolTest, ToJSON_CallHierarchyIncomingCall_MultipleFromRanges) {
     EXPECT_TRUE(result);
     EXPECT_EQ(reply["from"]["name"], "caller");
     ASSERT_EQ(reply["fromRanges"].size(), 2u);
-    EXPECT_FALSE(reply["fromRanges"][0]["start"].contains("fileID"));
-    EXPECT_FALSE(reply["fromRanges"][1]["start"].contains("fileID"));
+    EXPECT_EQ(reply["fromRanges"][0]["start"]["fileID"], 1);
+    EXPECT_EQ(reply["fromRanges"][1]["start"]["fileID"], 2);
 }
 
 // Test case for ApplyWorkspaceEditParams ToJSON with empty changes

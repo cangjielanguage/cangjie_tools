@@ -822,10 +822,17 @@ bool FromJSON(const nlohmann::json &params, DocumentSymbolParams &dsReply)
         return false;
     }
     dsReply.textDocument.uri.file = textDocument.value("uri", "");
+    dsReply.isolateSymbolChildren = params.contains("isolateSymbolChildren") &&
+        params["isolateSymbolChildren"] == true;
     return true;
 }
 
 bool ToJSON(const DocumentSymbol &item, nlohmann::json &result)
+{
+    return ToJSON(item, result, false);
+}
+
+bool ToJSON(const DocumentSymbol &item, nlohmann::json &result, bool isolateSymbolChildren)
 {
     result["name"] = item.name;
     result["kind"] = static_cast<int>(item.kind);
@@ -838,12 +845,17 @@ bool ToJSON(const DocumentSymbol &item, nlohmann::json &result)
     result["selectionRange"]["start"]["character"] = item.selectionRange.start.column;
     result["selectionRange"]["end"]["line"] = item.selectionRange.end.line;
     result["selectionRange"]["end"]["character"] = item.selectionRange.end.column;
+    // Older clients snapshot the accumulated child lists. Allow callers to
+    // request independent sibling trees without changing legacy responses.
+    nlohmann::json childJson;
     for (const auto &child: item.children) {
-        nlohmann::json childJson;
-        if (!ToJSON(child, childJson)) {
+        if (isolateSymbolChildren) {
+            childJson = nullptr;
+        }
+        if (!ToJSON(child, childJson, isolateSymbolChildren)) {
             continue;
         }
-        result["children"].push_back(std::move(childJson));
+        result["children"].push_back(childJson);
     }
     return true;
 }
@@ -867,8 +879,10 @@ bool ToJSON(const CallHierarchyIncomingCall &iter, nlohmann::json &reply)
     (void) ToJSON(iter.from, reply["from"]);
     for (const auto &item: iter.fromRanges) {
         nlohmann::json range;
+        range["start"]["fileID"] = item.start.fileID;
         range["start"]["line"] = item.start.line;
         range["start"]["character"] = item.start.column;
+        range["end"]["fileID"] = item.end.fileID;
         range["end"]["line"] = item.end.line;
         range["end"]["character"] = item.end.column;
         reply["fromRanges"].push_back(range);

@@ -1122,7 +1122,7 @@ void ArkServer::FindDocumentSymbol(const DocumentSymbolParams &params, const Cal
         nlohmann::json jsonValue;
         for (auto &documentSymbol: result) {
             nlohmann::json temp;
-            if (!ToJSON(documentSymbol, temp)) {
+            if (!ToJSON(documentSymbol, temp, params.isolateSymbolChildren)) {
                 continue;
             }
             (void)jsonValue.push_back(temp);
