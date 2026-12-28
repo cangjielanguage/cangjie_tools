@@ -263,6 +263,7 @@ int DocProcessor::DefaultBreakPenalty(BreakKind kind)
             return MEMBER_BREAK_PENALTY;
         case BreakKind::OPEN:
             return OPEN_BREAK_PENALTY;
+        case BreakKind::STATEMENT:
         case BreakKind::GENERIC:
         default:
             return GENERIC_BREAK_PENALTY;
