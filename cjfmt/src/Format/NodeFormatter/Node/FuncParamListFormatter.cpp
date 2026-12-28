@@ -63,6 +63,9 @@ void FuncParamListFormatter::AddFuncParamList(
 
     // Keep separators outside each parameter so fitting measures one complete parameter and comma.
     Doc args(DocType::FILL, level + 1, "");
+    if (funcParamList.params.front()->astKind == ASTKind::FUNC_PARAM) {
+        args.members.emplace_back(DocType::SOFTLINE, level + 1, "");
+    }
     for (auto& n : funcParamList.params) {
         args.members.emplace_back(astToFormatSource.ASTToDoc(n.get(), level + 1, funcOptions));
         if (n != funcParamList.params.back()) {

@@ -21,7 +21,6 @@ void FuncParamFormatter::AddFuncParam(
 {
     doc.type = DocType::CONCAT;
     doc.indent = level;
-    doc.members.emplace_back(DocType::SOFTLINE, level, "");
     if (!funcParam.annotations.empty()) {
         astToFormatSource.AddAnnotations(doc, funcParam.annotations, level, false);
     }

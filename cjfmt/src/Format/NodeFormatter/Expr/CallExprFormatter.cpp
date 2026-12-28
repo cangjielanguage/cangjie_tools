@@ -39,8 +39,8 @@ void CallExprFormatter::AddCallExpr(
         return;
     }
     Doc args(DocType::ARGS, level, "");
-    args.members.emplace_back(DocType::SOFTLINE, level + 1, "");
     if (!callExpr.args.empty()) {
+        args.members.emplace_back(DocType::SOFTLINE, level + 1, "");
         for (auto& n : callExpr.args) {
             // A nested call's own continuation should be one level deeper than
             // the continuation of its containing argument list.
