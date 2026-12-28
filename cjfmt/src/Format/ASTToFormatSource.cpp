@@ -242,6 +242,9 @@ void ASTToFormatSource::AddBreakLineParam(
         }
         doc.members.emplace_back(DocType::STRING, level + 1, ",");
     }
+    if (funcParamList.hasVariableLenArg) {
+        doc.members.emplace_back(DocType::STRING, level + 1, ", ...");
+    }
     doc.members.emplace_back(DocType::LINE, level, "");
     doc.members.emplace_back(DocType::STRING, level, ")");
 }
