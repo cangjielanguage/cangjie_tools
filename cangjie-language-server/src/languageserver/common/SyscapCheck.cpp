@@ -67,34 +67,35 @@ uint64_t ParseJsonNumber(size_t& pos, const std::vector<uint8_t>& in)
 #endif
 }
 
-OwnedPtr<JsonObject> ParseJsonObject(size_t& pos, const std::vector<uint8_t>& in);
-void ParseJsonArray(size_t& pos, const std::vector<uint8_t>& in, Ptr<JsonPair> value)
+constexpr size_t MAX_JSON_DEPTH = 64;
+OwnedPtr<JsonObject> ParseJsonObject(size_t& pos, const std::vector<uint8_t>& in, size_t depth = 0);
+bool ParseJsonArray(size_t& pos, const std::vector<uint8_t>& in, Ptr<JsonPair> value, size_t depth = 0)
 {
-    if (pos >= in.size() || in[pos] != '[') {
-        return;
+    if (!value || depth >= MAX_JSON_DEPTH || pos >= in.size() || in[pos] != '[') {
+        return false;
     }
-    ++pos;
-    while (pos < in.size()) {
-        if (in[pos] == ' ' || in[pos] == '\n') {
-            ++pos;
-            continue;
-        }
-        if (in[pos] == '"') {
-            value->valueStr.emplace_back(ParseJsonString(pos, in));
-        }
-        if (in[pos] == '{') {
-            value->valueObj.emplace_back(ParseJsonObject(pos, in));
-        }
+    for (++pos; pos < in.size(); ++pos) {
         if (in[pos] == ']') {
-            return;
+            return true;
+        } else if (in[pos] == '"') {
+            value->valueStr.emplace_back(ParseJsonString(pos, in));
+        } else if (in[pos] == '{') {
+            auto object = ParseJsonObject(pos, in, depth + 1);
+            if (!object || pos >= in.size()) {
+                return false;
+            }
+            value->valueObj.emplace_back(std::move(object));
+        } else if (in[pos] == '[') {
+            // Syscap arrays only support strings and device objects.
+            return false;
         }
-        ++pos;
     }
+    return false;
 }
 
-OwnedPtr<JsonObject> ParseJsonObject(size_t& pos, const std::vector<uint8_t>& in)
+OwnedPtr<JsonObject> ParseJsonObject(size_t& pos, const std::vector<uint8_t>& in, size_t depth)
 {
-    if (pos >= in.size() || in[pos] != '{') {
+    if (depth >= MAX_JSON_DEPTH || pos >= in.size() || in[pos] != '{') {
         return nullptr;
     }
     ++pos;
@@ -109,31 +110,31 @@ OwnedPtr<JsonObject> ParseJsonObject(size_t& pos, const std::vector<uint8_t>& in
             return ret;
         }
         if (in[pos] == ':') {
+            if (ret->pairs.empty()) { return nullptr; }
             mod = StringMod::VALUE;
-        }
-        if (in[pos] == ',') {
+        } else if (in[pos] == ',') {
             mod = StringMod::KEY;
-        }
-        if (in[pos] == '"') {
-            if (mod == StringMod::KEY) {
-                auto newData = MakeOwned<JsonPair>();
-                newData->key = ParseJsonString(pos, in);
-                ret->pairs.emplace_back(std::move(newData));
-            } else {
-                ret->pairs.back()->valueStr.emplace_back(ParseJsonString(pos, in));
+        } else if (in[pos] == '"' && mod == StringMod::KEY) {
+            auto newData = MakeOwned<JsonPair>();
+            newData->key = ParseJsonString(pos, in);
+            ret->pairs.emplace_back(std::move(newData));
+        } else if (mod == StringMod::VALUE && !ret->pairs.empty()) {
+            auto& value = ret->pairs.back();
+            if (in[pos] == '"') {
+                value->valueStr.emplace_back(ParseJsonString(pos, in));
+            } else if (in[pos] >= '0' && in[pos] <= '9') {
+                value->valueNum.emplace_back(ParseJsonNumber(pos, in));
+            } else if (in[pos] == '{') {
+                auto child = ParseJsonObject(pos, in, depth + 1);
+                if (!child || pos >= in.size()) { return nullptr; }
+                value->valueObj.emplace_back(std::move(child));
+            } else if (in[pos] == '[' && !ParseJsonArray(pos, in, value.get(), depth + 1)) {
+                return nullptr;
             }
+        } else if (in[pos] != '\r' && in[pos] != '\t') {
+            return nullptr;
         }
-        if (in[pos] >= '0' && in[pos] <= '9') {
-            ret->pairs.back()->valueNum.emplace_back(ParseJsonNumber(pos, in));
-        }
-        if (in[pos] == '{') {
-            // The pos will be updated to the pos of matched '}'.
-            ret->pairs.back()->valueObj.emplace_back(ParseJsonObject(pos, in));
-        }
-        if (in[pos] == '[') {
-            // The pos will be updated to the pos of matched ']'.
-            ParseJsonArray(pos, in, ret->pairs.back().get());
-        }
+        if (pos >= in.size()) { return nullptr; }
         ++pos;
     }
     return ret;
@@ -141,7 +142,9 @@ OwnedPtr<JsonObject> ParseJsonObject(size_t& pos, const std::vector<uint8_t>& in
 
 std::vector<std::string> GetJsonString(Ptr<JsonObject> root, const std::string& key)
 {
+    if (!root) { return {}; }
     for (auto& v : root->pairs) {
+        if (!v) { continue; }
         if (v->key == key) {
             return v->valueStr;
         }
@@ -157,7 +160,9 @@ std::vector<std::string> GetJsonString(Ptr<JsonObject> root, const std::string& 
 
 Ptr<JsonObject> GetJsonObject(Ptr<JsonObject> root, const std::string& key, const size_t index)
 {
+    if (!root) { return {}; }
     for (auto& v : root->pairs) {
+        if (!v) { continue; }
         if (v->key == key && v->valueObj.size() > index) {
             return v->valueObj[index].get();
         }
@@ -174,7 +179,9 @@ Ptr<JsonObject> GetJsonObject(Ptr<JsonObject> root, const std::string& key, cons
 std::unordered_set<std::string> ParseSyscap(Ptr<JsonObject> deviceSysCapObj)
 {
     std::unordered_set<std::string> intersectionSet{};
+    if (!deviceSysCapObj) { return {}; }
     for (auto& subObj : deviceSysCapObj->pairs) {
+        if (!subObj) { continue; }
         for (auto& path : subObj->valueStr) {
             std::vector<uint8_t> buffer;
             std::string failedReason;
@@ -240,6 +247,7 @@ void SyscapCheck::ParseJsonFile(const std::vector<uint8_t>& in)
     size_t startPos = static_cast<size_t>(std::find(in.begin(), in.end(), '{') - in.begin());
     auto root = ParseJsonObject(startPos, in);
     auto modulesObj = GetJsonObject(root, "Modules", 0);
+    if (!modulesObj || startPos >= in.size()) { return; }
     for (auto& subObj : modulesObj->pairs) {
         if (subObj == nullptr || subObj->valueObj.empty()) {
             continue;
@@ -249,6 +257,7 @@ void SyscapCheck::ParseJsonFile(const std::vector<uint8_t>& in)
             name = "ohos_app_cangjie_" + name;
         }
         auto deviceSysCapObj = GetJsonObject(subObj->valueObj.front(), "deviceSysCap", 0);
+        if (!deviceSysCapObj) { continue; }
         auto syscapSet = ParseSyscap(deviceSysCapObj);
         module2SyscapsMap[name] = syscapSet;
     }
