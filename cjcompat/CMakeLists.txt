@@ -163,12 +163,16 @@ message(STATUS "Cangjie Compliance: ${CJCOMPAT_VERSION_STR}")
 # Obtain CJC version
 message(STATUS "Obtain cjc version")
 execute_process(COMMAND bash -c "./cjc -v" OUTPUT_VARIABLE CJC_VERSION_STR ERROR_VARIABLE ERROR_MSG
+    RESULT_VARIABLE CJC_VERSION_RESULT
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_STRIP_TRAILING_WHITESPACE
     WORKING_DIRECTORY "${CJC_DIR}")
-if (ERROR_MSG)
+if (NOT CJC_VERSION_RESULT EQUAL 0 OR NOT CJC_VERSION_STR)
     message(STATUS "Obtain cjc version failed in directory ${CJC_DIR}: ${ERROR_MSG}")
 else()
+    if (ERROR_MSG)
+        message(STATUS "cjc version stderr: ${ERROR_MSG}")
+    endif ()
     message(STATUS "${CJC_VERSION_STR}") # CJC_VERSION_STR comes with "Cangjie version"
     string(REPLACE "\n" " " CJC_VERSION_CLEANED "${CJC_VERSION_STR}")
     add_compile_definitions(CJCOMPAT_CANGJIE_VER="${CJC_VERSION_CLEANED}")

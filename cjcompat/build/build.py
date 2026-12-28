@@ -36,25 +36,31 @@ IS_WINDOWS = platform.system() == 'Windows'
 IS_MACOS = platform.system() == "Darwin"
 ARCH_NAME = platform.machine().replace("AMD64", "x86_64").replace("arm64", "aarch64").lower()
 CAN_RUN_MAPLE = platform.system() == 'Linux' and platform.machine() == 'x86_64'
+LOG = None
 
-# use llvm toolchain on linux
-if not IS_WINDOWS:
-    clang_path = shutil.which('clang')
-    clang_pp_path = shutil.which('clang++')
-    if not clang_path:
-        LOG.error('clang is required to build cangjie compiler')
-    if not clang_pp_path:
-        LOG.error('clang++ is requreed to build cangjie compiler')
+def check_compilers():
+    """check required compilers"""
+    if not IS_WINDOWS:
+        c_compiler = shutil.which('clang')
+        cxx_compiler = shutil.which('clang++')
+        c_name = 'clang'
+        cxx_name = 'clang++'
+    else:
+        c_compiler = shutil.which('gcc')
+        cxx_compiler = shutil.which('g++')
+        c_name = 'gcc'
+        cxx_name = 'g++'
 
-    os.environ['CC'] = clang_path
-    os.environ['CXX'] = clang_pp_path
-else:
-    c_compiler = shutil.which('gcc')
-    cxx_compiler = shutil.which('g++')
+    missing = False
     if not c_compiler:
-        LOG.error('gcc is required to build cangjie compiler')
+        LOG.error('%s is required to build cangjie compiler', c_name)
+        missing = True
     if not cxx_compiler:
-        LOG.error('g++ is requreed to build cangjie compiler')
+        LOG.error('%s is required to build cangjie compiler', cxx_name)
+        missing = True
+    if missing:
+        sys.exit(1)
+
     os.environ['CC'] = c_compiler
     os.environ['CXX'] = cxx_compiler
 
@@ -69,10 +75,7 @@ def log_output(output):
                 LOG.error('build error: %d!\n', returncode)
                 sys.exit(1)
             break
-        try:
-            LOG.info(line.decode('ascii', 'ignore').rstrip())
-        except UnicodeEncodeError:
-            LOG.info(line.decode('utf-8', 'ignore').rstrip())
+        LOG.info(line.decode('utf-8', errors='replace').rstrip())
 
 def init_log(name):
     """init log config"""
@@ -121,14 +124,14 @@ def generate_cmake_defs(args):
 def build(args):
     if args.build_type is None:
         LOG.error('please specify the build type. Supported options are: release and debug.')
-        return
+        sys.exit(1)
 
     """cjcompat build"""
     LOG.info('begin build...\n')
 
     """build windows executables from Linux"""
     if args.target == "windows-x86_64":
-        os.makedirs(CMAKE_BUILD_DIR)
+        os.makedirs(CMAKE_BUILD_DIR, exist_ok=True)
         output = subprocess.Popen(['cmake', HOME_DIR] +
                             generate_cmake_defs(args),
                             cwd=CMAKE_BUILD_DIR,
@@ -182,12 +185,27 @@ def clean(args):
     output_dirs = [
         "build/build",
     ]
+    cleanup_failed = False
     for file_path in output_dirs:
         abs_file_path = os.path.join(HOME_DIR, file_path)
         if os.path.isdir(abs_file_path):
-            shutil.rmtree(abs_file_path, ignore_errors=True)
-        if os.path.isfile(abs_file_path):
-            os.remove(abs_file_path)
+            try:
+                shutil.rmtree(abs_file_path)
+            except OSError as err:
+                LOG.error('failed to remove %s: %s', abs_file_path, err)
+            if os.path.exists(abs_file_path):
+                LOG.error('failed to clean %s', abs_file_path)
+                cleanup_failed = True
+        elif os.path.isfile(abs_file_path):
+            try:
+                os.remove(abs_file_path)
+            except OSError as err:
+                LOG.error('failed to remove %s: %s', abs_file_path, err)
+            if os.path.exists(abs_file_path):
+                LOG.error('failed to clean %s', abs_file_path)
+                cleanup_failed = True
+    if cleanup_failed:
+        sys.exit(1)
     LOG.info("end clean\n")
 
 def install(args):
@@ -225,6 +243,10 @@ class BuildType(Enum):
 
 def main():
     """build entry"""
+    global LOG
+    if LOG is None:
+        LOG = init_log('root')
+    check_compilers()
     parser = argparse.ArgumentParser(description='build cjcompat project')
     subparsers = parser.add_subparsers(help='sub command help')
     parser_build = subparsers.add_parser('build', help='build cjcompat')
@@ -232,7 +254,7 @@ def main():
                               '--build-type',
                               type=BuildType.argparse,
                               dest='build_type',
-                              default=None,
+                              required=True,
                               choices=list(BuildType),
                               help='select target build type')
     parser_build.add_argument('--code-coverage',
@@ -276,6 +298,5 @@ def main():
         exit(1)
 
 if __name__ == '__main__':
-    LOG = init_log('root')
     os.environ['LANG'] = "C.UTF-8"
     main()
