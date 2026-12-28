@@ -1,0 +1,1 @@
+{"id":11,"jsonrpc":"2.0","result":{"contents":{"kind":"markdown","value":"Declared in: string.cj  \nPackage info: std.core  \n\n```cangjie\n// In struct String\npublic func contains(str: String): Bool\n```\n"},"range":{"end":{"character":20,"line":14},"start":{"character":14,"line":14}}}}

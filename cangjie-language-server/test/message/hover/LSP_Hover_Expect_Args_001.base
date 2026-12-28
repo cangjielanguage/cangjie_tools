@@ -1,0 +1,1 @@
+{"id":11,"jsonrpc":"2.0","result":{"contents":{"kind":"markdown","value":"Declared in: expect\\_hover\\_test.cj  \nPackage info: default  \n\n```cangjie\nlet a: String = \"abc\"\n```\n"},"range":{"end":{"character":21,"line":15},"start":{"character":15,"line":15}}}}

@@ -697,6 +697,8 @@
 {"hover":{"testFile":"LSP_Hover_Unused_Symbol_007.test","id":"259"}}
 {"hover":{"testFile":"LSP_Hover_Unused_Symbol_008.test","id":"266"}}
 {"hover":{"testFile":"LSP_Hover_Unused_Symbol_009.test","id":"274"}}
+{"hover":{"testFile":"LSP_Hover_Expect_Member_001.test","id":"11"}}
+{"hover":{"testFile":"LSP_Hover_Expect_Args_001.test","id":"11"}}
 
 {"references":{"testFile":"LSP_References_String_001.test","id":"7","useDB":true}}
 {"references":{"testFile":"LSP_References_Interface_001.test","id":"110"}}
@@ -1332,6 +1334,4 @@
 {"completion":{"testFile":"LSP_Completion_Generic_Static_Implementation.test","id":"9"}}
 {"completion":{"testFile":"LSP_Completion_InterpolationThis_Dot.test","id":"9"}}
 {"completion":{"testFile":"LSP_Completion_InterpolationThis_Static.test","id":"9"}}
-{"completion":{"testFile":"LSP_Completion_Common_Macro_Member.test","id":"9"}}
-{"completion":{"testFile":"LSP_Completion_Common_Macro_RetypeDot.test","id":"19"}}
 {"completion":{"testFile":"LSP_Completion_InterpolationChain_Dot.test","id":"9"}}
