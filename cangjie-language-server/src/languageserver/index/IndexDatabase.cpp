@@ -300,14 +300,12 @@ std::string AddPercentAfterEachUTF8Char(const std::string& input)
 
 } // namespace
 
-sqldb::Statement &IndexDatabase::DatabaseConnection::Use(std::string_view sql, bool useCacheStmt)
+sqldb::Statement &IndexDatabase::DatabaseConnection::Use(std::string_view sql)
 {
-    auto it = statementLookup.try_emplace(sql.data()).first;
-    if (useCacheStmt) {
-        for (sqldb::Statement *Statement : it->second) {
-            if (!Statement->isBusy()) {
-                return *Statement;
-            }
+    auto it = statementLookup.try_emplace(std::string(sql)).first;
+    for (auto *cached : it->second) {
+        if (!cached->isBusy()) {
+            return *cached;
         }
     }
     statementCache.emplace_front();
@@ -1094,7 +1092,7 @@ void IndexDatabase::DBUpdate::DealSymbols(const std::vector<Symbol> &syms)
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &insertSym = syms[i];
             const auto &bind = sqldb::with((insertSym.idArray), insertSym.kind, insertSym.symInfo.subKind,
@@ -1128,7 +1126,7 @@ void IndexDatabase::DBUpdate::DealSymbols(const std::vector<Symbol> &syms)
         oss << sql::MultiInsertSymbolsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < syms.size(); j++) {
         const auto &insertSym = syms[j];
@@ -1197,7 +1195,7 @@ void IndexDatabase::DBUpdate::DealCompletions(const std::vector<std::pair<IDArra
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &array = completions[i].first;
             const auto &insertCompletion = completions[i].second;
@@ -1221,7 +1219,7 @@ void IndexDatabase::DBUpdate::DealCompletions(const std::vector<std::pair<IDArra
         oss << sql::MultiInsertCompletionsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < completions.size(); j++) {
         const auto &array = completions[j].first;
@@ -1281,7 +1279,7 @@ void IndexDatabase::DBUpdate::DealComments(const std::vector<std::pair<IDArray, 
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &array = comments[i].first;
             const auto &insertComment = comments[i].second;
@@ -1306,7 +1304,7 @@ void IndexDatabase::DBUpdate::DealComments(const std::vector<std::pair<IDArray, 
         oss << sql::MultiInsertCommentsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < comments.size(); j++) {
         const auto &array = comments[j].first;
@@ -1369,7 +1367,7 @@ void IndexDatabase::DBUpdate::DealReferences(const std::vector<std::pair<IDArray
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &array = refs[i].first;
             const auto &insertRef = refs[i].second;
@@ -1396,7 +1394,7 @@ void IndexDatabase::DBUpdate::DealReferences(const std::vector<std::pair<IDArray
         oss << sql::MultiInsertReferencesValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < refs.size(); j++) {
         const auto &array = refs[j].first;
@@ -1449,7 +1447,7 @@ void IndexDatabase::DBUpdate::DealRelations(const std::vector<Relation> &relatio
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &relation = relations[i];
             IDArray subject = GetArrayFromID(relation.subject);
@@ -1474,7 +1472,7 @@ void IndexDatabase::DBUpdate::DealRelations(const std::vector<Relation> &relatio
         oss << sql::MultiInsertRelationsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < relations.size(); j++) {
         const auto &relation = relations[j];
@@ -1578,7 +1576,7 @@ void IndexDatabase::DBUpdate::DealCrossSymbols(const std::vector<std::pair<std::
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &curPkgName = crsSyms[i].first;
             const auto &crs = crsSyms[i].second;
@@ -1604,7 +1602,7 @@ void IndexDatabase::DBUpdate::DealCrossSymbols(const std::vector<std::pair<std::
         oss << sql::MultiInsertCrossSymbolsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < crsSyms.size(); j++) {
         const auto &curPkgName = crsSyms[j].first;
@@ -1681,7 +1679,7 @@ void IndexDatabase::DBUpdate::DealReExportSymbols(const std::vector<std::tuple<s
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &curPkgName = std::get<0>(reExportSyms[i]);
             const auto &idArray = std::get<1>(reExportSyms[i]);
@@ -1706,7 +1704,7 @@ void IndexDatabase::DBUpdate::DealReExportSymbols(const std::vector<std::tuple<s
         oss << sql::MultiInsertReExportSymbolsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < reExportSyms.size(); j++) {
         const auto &curPkgName = std::get<0>(reExportSyms[j]);
@@ -1770,7 +1768,7 @@ void IndexDatabase::DBUpdate::DealReExportCompletions(
             isNeedCommon = true;
         }
         int Index = 0;
-        sqldb::Statement &stmt = db.Use(oss.str(), false);
+        auto stmt = db.Prepare(oss.str());
         for (size_t i = 0; i < maxMultiInsertIndex;) {
             const auto &[name, id, completion] = completions[i];
             const auto &bind = sqldb::with(name, id, completion.label, completion.insertText);
@@ -1792,7 +1790,7 @@ void IndexDatabase::DBUpdate::DealReExportCompletions(
         oss << sql::MultiInsertReExportCompletionsValue;
         isNeedCommon = true;
     }
-    sqldb::Statement &stmt = db.Use(oss.str(), false);
+    auto stmt = db.Prepare(oss.str());
     int Index = 0;
     for (size_t j = maxMultiInsertIndex; j < completions.size(); j++) {
         const auto &[name, id, completion] = completions[j];
