@@ -102,7 +102,7 @@ struct HprofData {
     std::unordered_map<ID, Class> classes;
     std::map<ID, Instance> instances;
     std::unordered_map<ID, Array> arrays;
-    std::unordered_map<ID, Local> locals;
+    std::unordered_multimap<ID, Local> locals;
     std::unordered_set<ID> globals;
     std::unordered_set<ID> unknown;
     std::map<u4, Sample> cpuSamples;
@@ -120,7 +120,7 @@ struct HprofData {
     static const std::unordered_map<ID, Class> emptyClasses;
     static const std::map<ID, Instance> emptyInstances;
     static const std::unordered_map<ID, Array> emptyArrays;
-    static const std::unordered_map<ID, Local> emptyLocals;
+    static const std::unordered_multimap<ID, Local> emptyLocals;
     static const std::unordered_set<ID> emptyGlobals;
     static const std::unordered_set<ID> emptyUnknown;
     static const std::map<u4, Sample> emptyCpuSamples;

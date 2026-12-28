@@ -18,6 +18,8 @@ set(CJPROF_TEST_SRCS
     test_cjprof_smoke.cpp
     test_cjprof_expand.cpp
     test_cjprof_diff.cpp
+    test_report_regressions.cpp
+    ${PROJECT_SOURCE_DIR}/src/Reporter/FlameGraph.cpp
 )
 
 add_executable(cjprof_gtest ${CJPROF_TEST_SRCS})
