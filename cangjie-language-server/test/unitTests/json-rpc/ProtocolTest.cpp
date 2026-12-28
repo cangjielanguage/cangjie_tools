@@ -1021,8 +1021,11 @@ TEST_F(ProtocolTest, ToJSON_DocumentSymbol_IsolatesSiblingChildren)
     json result;
     json legacy;
     ASSERT_TRUE(ToJSON(root, legacy));
-    EXPECT_EQ(legacy.at("children")[1].at("children").size(), 2u);
-    EXPECT_EQ(legacy.at("children")[2].at("children").size(), 2u);
+    const auto &legacyChildren = legacy.at("children");
+    ASSERT_EQ(legacyChildren.size(), root.children.size());
+    const auto accumulated = first.children.size() + second.children.size();
+    EXPECT_EQ(legacyChildren[1].at("children").size(), accumulated);
+    EXPECT_EQ(legacyChildren.back().at("children").size(), accumulated);
     ASSERT_TRUE(ToJSON(root, result, true));
     const auto &children = result.at("children");
     ASSERT_EQ(children.size(), 3u);
@@ -1030,7 +1033,7 @@ TEST_F(ProtocolTest, ToJSON_DocumentSymbol_IsolatesSiblingChildren)
     EXPECT_EQ(children[0].at("children")[0].at("name"), "alpha");
     ASSERT_EQ(children[1].at("children").size(), 1u);
     EXPECT_EQ(children[1].at("children")[0].at("name"), "beta");
-    EXPECT_FALSE(children[2].contains("children"));
+    EXPECT_FALSE(children.back().contains("children"));
 }
 
 // Test case for DocumentSymbol ToJSON
