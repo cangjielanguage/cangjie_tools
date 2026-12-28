@@ -10,7 +10,7 @@ using namespace Cangjie;
 using namespace Cangjie::AST;
 namespace ark {
 
-std::string RenameImpl::curFilePath = "";
+thread_local std::string RenameImpl::curFilePath = "";
 
 void HandleResult(const std::string path, const std::set<TextEdit> &testEdit, std::vector<TextDocumentEdit> &result,
                   Callbacks &cb)
@@ -267,18 +267,27 @@ std::string RenameImpl::Rename(const ArkAST &ast, std::vector<TextDocumentEdit> 
     Logger &logger = Logger::Instance();
     logger.LogMessage(MessageType::MSG_LOG, "RenameImpl::Rename in.");
 
+    if (!ast.file || !ast.packageInstance || ast.tokens.empty()) {
+        return "";
+    }
     // update input id
     pos.fileID = ast.fileID;
     // adjust position from IDE to AST
     pos = PosFromIDE2Char(pos);
     PositionIDEToUTF8(ast.tokens, pos, *ast.file);
     int idx = ast.GetCurTokenByPos(pos, 0, static_cast<int>(ast.tokens.size()) - 1);
+    if (idx < 0 || static_cast<size_t>(idx) >= ast.tokens.size()) {
+        return "";
+    }
     // get curFilePath
     curFilePath = ast.file->filePath;
     std::vector<Symbol *> syms;
     std::vector<Ptr<Cangjie::AST::Decl> > decls;
     DocumentChanges documentChanges;
     Ptr<Decl> defineDecl = ast.GetDeclByPosition(pos, syms, decls, {true, true});
+    if (!defineDecl) {
+        return "";
+    }
     Token curToken = ast.tokens[static_cast<size_t>(idx)];
     if (IsModifierBeforeDecl(defineDecl, curToken.Begin())) {
         logger.LogMessage(MessageType::MSG_WARNING, "this token does not need to rename");
