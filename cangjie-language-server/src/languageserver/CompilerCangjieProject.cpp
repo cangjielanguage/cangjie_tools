@@ -1369,8 +1369,15 @@ std::pair<CangjieFileKind, std::string> CompilerCangjieProject::GetCangjieFileKi
 
     std::string normalizeFilePath = Normalize(filePath);
     std::string dirPath = isPkg ? normalizeFilePath : GetDirPath(normalizeFilePath);
-    if (pathToFullPkgName.find(dirPath) != pathToFullPkgName.end()) {
-        return {CangjieFileKind::IN_OLD_PACKAGE, pkgInfoMap.at(pathToFullPkgName.at(dirPath))->modulePath};
+    const auto pathEntry = pathToFullPkgName.find(dirPath);
+    if (pathEntry != pathToFullPkgName.end()) {
+        const auto pkg = pkgInfoMap.find(pathEntry->second);
+        if (pkg != pkgInfoMap.end() && pkg->second) {
+            return {CangjieFileKind::IN_OLD_PACKAGE, pkg->second->modulePath};
+        }
+    }
+    if (!moduleManager) {
+        return {CangjieFileKind::MISSING, ""};
     }
     normalizeFilePath = normalizeFilePath.empty() ? "" : JoinPath(normalizeFilePath, "");
     std::string normalizedSourcePath;

@@ -202,7 +202,11 @@ public:
                 std::cerr << "No dependencies";
             } else {
                 for (const auto &dep : deps) {
-                    auto edge = reverseDependencyEdges.at(dep).at(package);
+                    const auto reverse = reverseDependencyEdges.find(dep);
+                    if (reverse == reverseDependencyEdges.end()) { continue; }
+                    const auto dependency = reverse->second.find(package);
+                    if (dependency == reverse->second.end()) { continue; }
+                    auto edge = dependency->second;
                     std::string import;
                     switch (edge) {
                         case ark::EdgeType::PRIVATE:

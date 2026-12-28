@@ -57,17 +57,17 @@ private:
 
     static bool isInvalidImport(Ptr<ImportSpec> fileImport);
 
-    static std::unordered_map<std::string, std::unique_ptr<Cangjie::LSPCompilerInstance>> ciMap;
+    static thread_local std::unordered_map<std::string, std::unique_ptr<Cangjie::LSPCompilerInstance>> ciMap;
 
-    static std::unordered_map<std::string, std::unique_ptr<ArkAST>> astMap;
+    static thread_local std::unordered_map<std::string, std::unique_ptr<ArkAST>> astMap;
 
-    static std::unordered_map<std::string, std::unique_ptr<PackageInstance>> pkgInstanceMap;
-
-    // NOLINTNEXTLINE
-    inline static std::string moveDirPath;
+    static thread_local std::unordered_map<std::string, std::unique_ptr<PackageInstance>> pkgInstanceMap;
 
     // NOLINTNEXTLINE
-    inline static std::string targetDir;
+    inline static thread_local std::string moveDirPath;
+
+    // NOLINTNEXTLINE
+    inline static thread_local std::string targetDir;
 };
 }
 

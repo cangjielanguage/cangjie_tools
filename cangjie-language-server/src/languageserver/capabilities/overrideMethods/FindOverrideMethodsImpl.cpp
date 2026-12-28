@@ -15,9 +15,9 @@
 #include "../../common/ItemResolverUtil.h"
 
 namespace ark {
-std::string FindOverrideMethodsImpl::curFilePath;
-std::string FindOverrideMethodsImpl::fullPkgName;
-std::unordered_map<Ptr<InheritableDecl>, std::unordered_map<std::string, std::string>>
+thread_local std::string FindOverrideMethodsImpl::curFilePath;
+thread_local std::string FindOverrideMethodsImpl::fullPkgName;
+thread_local std::unordered_map<Ptr<InheritableDecl>, std::unordered_map<std::string, std::string>>
     FindOverrideMethodsImpl::genericReplaceMap;
 const std::string TAB = "    ";
 const std::string NEWLINE = "\n";
@@ -243,6 +243,9 @@ void FindOverrideMethodsImpl::FindOverrideMethods(const ArkAST &ast, FindOverrid
         std::vector<FuncDecl *> implementedMethods;
         std::vector<PropDecl *> implementedDecls;
         genericReplaceMap.clear();
+        struct ClearReplacements {
+            ~ClearReplacements() { FindOverrideMethodsImpl::genericReplaceMap.clear(); }
+        } cleanup;
         GetImplementedMethodsAndProps(ast, inheritableDecl, implementedMethods, implementedDecls);
         std::vector<Ptr<ClassLikeDecl>> canSuperCall = GetCanSuperCallDecls(decl);
         OverridableFuncAndPropMap overrideableMethodsAndPropMap;

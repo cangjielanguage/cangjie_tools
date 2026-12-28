@@ -33,9 +33,9 @@ using OverridableFuncAndPropMap =
     std::unordered_map<Ptr<InheritableDecl>, std::pair<std::vector<FuncDecl*>, std::vector<PropDecl*>>>;
 
 class FindOverrideMethodsImpl {
-    static std::string fullPkgName;
-    static std::string curFilePath;
-    static std::unordered_map<Ptr<InheritableDecl>, std::unordered_map<std::string, std::string>> genericReplaceMap;
+    static thread_local std::string fullPkgName;
+    static thread_local std::string curFilePath;
+    static thread_local std::unordered_map<Ptr<InheritableDecl>, std::unordered_map<std::string, std::string>> genericReplaceMap;
 
 public:
     static void FindOverrideMethods(const ArkAST &ast, FindOverrideMethodResult &result, Cangjie::Position pos,
