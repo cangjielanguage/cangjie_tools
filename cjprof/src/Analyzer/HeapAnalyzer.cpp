@@ -955,9 +955,15 @@ void HeapAnalyzer::BuildEdges()
 void HeapAnalyzer::PropagateRetainedSizes()
 {
     const uint32_t n = static_cast<uint32_t>(m_ids.size());
+    const auto& locals = m_hprof.GetLocalsRoots();
+    const auto& globals = m_hprof.GetGlobalsRoots();
+    const auto& unknown = m_hprof.GetUnknownRoots();
     std::vector<uint32_t> parent(n, kNoIndex);
     for (uint32_t i = 0; i < n; ++i) {
-        if (m_inOffsets[i + 1] - m_inOffsets[i] == 1) {
+        const auto id = m_ids[i];
+        // A GC root remains reachable independently of its heap referrer.
+        if (m_inOffsets[i + 1] - m_inOffsets[i] == 1 &&
+            locals.find(id) == locals.end() && globals.count(id) == 0 && unknown.count(id) == 0) {
             parent[i] = m_inEdges[m_inOffsets[i]];
         }
     }

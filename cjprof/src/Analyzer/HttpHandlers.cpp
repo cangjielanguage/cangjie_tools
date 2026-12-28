@@ -75,29 +75,33 @@ struct Segment {
     uint64_t endAddr;
 };
 
-// buildBuckets: divide [rangeStart, rangeEnd] into 64KB buckets and accumulate
-// per-category sizes from the address-sorted objects. Then pick the dominant
+// buildBuckets: divide [rangeStart, rangeEnd) into 64KB buckets and accumulate
+// per-category overlap sizes. Then pick the dominant
 // category per bucket — the largest cumulative size wins, strict > so a tie
 // goes to the lower enum value (e.g. PINNED beats LARGE when equal). Empty
 // buckets keep INSTANCE_OBJECT as a placeholder category; the caller relies
 // on totalObjSize==0 (not category) to treat them as free.
-static std::vector<BucketInfo> buildBuckets(const std::vector<const HeapObject*>& sorted,
-                                            uint64_t rangeStart, uint64_t rangeEnd,
-                                            uint64_t totalRange)
+static std::vector<BucketInfo> buildBuckets(const std::vector<const HeapObject*>& objects,
+                                            uint64_t rangeStart, uint64_t totalRange)
 {
-    size_t bucketCount = std::max<size_t>(1, static_cast<size_t>((totalRange + K_BUCKET_SIZE - 1) / K_BUCKET_SIZE));
+    size_t bucketCount = static_cast<size_t>(1 + (totalRange - 1) / K_BUCKET_SIZE);
 
     // Per-category totals per bucket: flat array [bucket * K_OBJECT_CATEGORY_COUNT + catIdx]
     std::vector<uint64_t> bucketTotals(bucketCount * K_OBJECT_CATEGORY_COUNT, 0);
 
-    for (const auto* obj : sorted) {
-        uint64_t addr = obj->object_id;
-        size_t bIdx = static_cast<size_t>((addr - rangeStart) / K_BUCKET_SIZE);
-        if (bIdx >= bucketCount) bIdx = bucketCount - 1;
-        ObjectCategory cat = obj->category;
-        uint8_t catIdx = static_cast<uint8_t>(cat);
-        if (catIdx < K_OBJECT_CATEGORY_COUNT) {
-            bucketTotals[bIdx * K_OBJECT_CATEGORY_COUNT + catIdx] += obj->size;
+    for (const auto* obj : objects) {
+        uint8_t catIdx = static_cast<uint8_t>(obj->category);
+        if (catIdx >= K_OBJECT_CATEGORY_COUNT) {
+            continue;
+        }
+        uint64_t offset = obj->object_id - rangeStart;
+        uint64_t remaining = std::min(obj->size, totalRange - offset);
+        while (remaining > 0) {
+            size_t bucket = static_cast<size_t>(offset / K_BUCKET_SIZE);
+            uint64_t overlap = std::min(remaining, K_BUCKET_SIZE - offset % K_BUCKET_SIZE);
+            bucketTotals[bucket * K_OBJECT_CATEGORY_COUNT + catIdx] += overlap;
+            offset += overlap;
+            remaining -= overlap;
         }
     }
 
@@ -124,13 +128,9 @@ static std::vector<BucketInfo> buildBuckets(const std::vector<const HeapObject*>
 
 // mergeSegments: walk adjacent buckets and emit a Segment whenever the
 // (free?, category) pair changes, so a run of identical buckets collapses into
-// one Segment. Close the final segment at rangeEnd, and append a trailing
-// FREE_SPACE segment if the last segment ends before rangeEnd (this trailing
-// branch is currently unreachable because bucketCount uses ceiling division,
-// but is kept for correctness/robustness).
+// one Segment. Close the final segment at rangeEnd.
 static std::vector<Segment> mergeSegments(const std::vector<BucketInfo>& buckets,
-                                          uint64_t rangeStart, uint64_t rangeEnd,
-                                          uint64_t totalRange)
+                                          uint64_t rangeStart, uint64_t rangeEnd)
 {
     size_t bucketCount = buckets.size();
 
@@ -159,19 +159,10 @@ static std::vector<Segment> mergeSegments(const std::vector<BucketInfo>& buckets
     }
 
     // Close last segment
-    uint64_t lastEnd = rangeStart + bucketCount * K_BUCKET_SIZE;
-    if (lastEnd > rangeEnd) {
-        lastEnd = rangeEnd;
-    }
     segments.push_back({
         curIsFree ? "FREE_SPACE" : categoryToString(curCat),
-        curStart, lastEnd
+        curStart, rangeEnd
     });
-
-    // Trailing free space
-    if (segments.back().endAddr < rangeEnd) {
-        segments.push_back({"FREE_SPACE", segments.back().endAddr, rangeEnd});
-    }
 
     return segments;
 }
@@ -183,8 +174,7 @@ static std::vector<std::vector<Segment>> groupIntoRows(const std::vector<Segment
                                                        uint64_t rangeStart, uint64_t rangeEnd,
                                                        uint64_t totalRange)
 {
-    size_t rowCount = static_cast<size_t>((totalRange + K_ROW_SIZE - 1) / K_ROW_SIZE);
-    if (rowCount == 0) rowCount = 1;
+    size_t rowCount = static_cast<size_t>(1 + (totalRange - 1) / K_ROW_SIZE);
     std::vector<std::vector<Segment>> rows(rowCount);
 
     for (const auto& seg : segments) {
@@ -198,7 +188,7 @@ static std::vector<std::vector<Segment>> groupIntoRows(const std::vector<Segment
             // Segment crosses row boundary — split it
             for (size_t r = startRow; r <= endRow; ++r) {
                 uint64_t rowStartAddr = rangeStart + r * K_ROW_SIZE;
-                uint64_t rowEndAddr = std::min(rangeStart + (r + 1) * K_ROW_SIZE, rangeEnd);
+                uint64_t rowEndAddr = rowStartAddr + std::min(K_ROW_SIZE, rangeEnd - rowStartAddr);
                 uint64_t segStartInRow = std::max(seg.startAddr, rowStartAddr);
                 uint64_t segEndInRow = std::min(seg.endAddr, rowEndAddr);
                 rows[r].push_back({seg.typeName, segStartInRow, segEndInRow});
@@ -226,7 +216,7 @@ static json buildDistributionJson(uint64_t rangeStart, uint64_t rangeEnd,
     result["rows"] = json::array();
     for (size_t r = 0; r < rowCount; ++r) {
         uint64_t rowStartAddr = rangeStart + r * K_ROW_SIZE;
-        uint64_t rowEndAddr = std::min(rangeStart + (r + 1) * K_ROW_SIZE, rangeEnd);
+        uint64_t rowEndAddr = rowStartAddr + std::min(K_ROW_SIZE, rangeEnd - rowStartAddr);
         uint64_t rowTotalSize = rowEndAddr - rowStartAddr;
 
         json rowJson;
@@ -256,7 +246,7 @@ static json buildDistributionJson(uint64_t rangeStart, uint64_t rangeEnd,
 }
 
 // buildEmptyFallback: distribution response when every object was filtered out
-// (sorted.empty()) — a single FREE_SPACE segment spanning the whole address
+// a single FREE_SPACE segment spanning the whole address
 // range. Segments must be objects ({"type":...}) matching the main path and
 // what the frontend chart reads (seg.type / seg.start_address / seg.size /
 // seg.percentage). json::array({{pair},{pair}}) would wrongly emit
@@ -1142,27 +1132,24 @@ std::string HttpHandlers::handleFragmentDistribution(const HttpContext& ctx)
 
     uint64_t rangeStart = ctx.snapshotInfo->address_range_start;
     uint64_t rangeEnd = ctx.snapshotInfo->address_range_end;
-    uint64_t totalRange = (rangeEnd > rangeStart) ? (rangeEnd - rangeStart) : K_MIN_HEAP_SIZE;
-
-    // Use object_id as address (HPROF object IDs are heap addresses).
-    // Filter out objects with object_id=0 (invalid) and size=0,
-    // then sort by object_id (address).
-    std::vector<const HeapObject*> sorted;
-    sorted.reserve(ctx.objects->size());
+    // Extend the stored range using object extents, including when loading older caches.
+    std::vector<const HeapObject*> objects;
+    objects.reserve(ctx.objects->size());
     for (const auto& obj : *ctx.objects) {
         if (obj.object_id > 0 && obj.size > 0) {
-            sorted.push_back(&obj);
+            objects.push_back(&obj);
+            rangeStart = rangeStart == 0 ? obj.object_id : std::min(rangeStart, obj.object_id);
+            uint64_t end = obj.object_id + std::min(obj.size, UINT64_MAX - obj.object_id);
+            rangeEnd = std::max(rangeEnd, end);
         }
     }
-    if (sorted.empty()) {
+    uint64_t totalRange = (rangeEnd > rangeStart) ? (rangeEnd - rangeStart) : K_MIN_HEAP_SIZE;
+    if (objects.empty() || rangeEnd <= rangeStart) {
         return buildEmptyFallback(rangeStart, rangeEnd, totalRange).dump();
     }
-    std::sort(sorted.begin(), sorted.end(),
-        [](const HeapObject* a, const HeapObject* b) { return a->object_id < b->object_id; });
-
     // Main path: bucket -> merge into segments -> group into rows -> JSON.
-    auto buckets = buildBuckets(sorted, rangeStart, rangeEnd, totalRange);
-    auto segments = mergeSegments(buckets, rangeStart, rangeEnd, totalRange);
+    auto buckets = buildBuckets(objects, rangeStart, totalRange);
+    auto segments = mergeSegments(buckets, rangeStart, rangeEnd);
     auto rows = groupIntoRows(segments, rangeStart, rangeEnd, totalRange);
     return buildDistributionJson(rangeStart, rangeEnd, totalRange, rows).dump();
 }

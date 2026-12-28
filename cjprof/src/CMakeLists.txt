@@ -5,6 +5,9 @@
 # See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 option(USE_CXX17_FEATURES "use C++17 features" OFF)
+if(USE_CXX17_FEATURES)
+    add_compile_definitions(USE_CXX17_FEATURES)
+endif()
 
 option(CJPROF_ENABLE_WERROR "Treat compiler warnings as errors (-Werror)" ON)
 if(CJPROF_ENABLE_WERROR)
@@ -30,10 +33,6 @@ endif ()
 target_compile_options(prof PRIVATE -fPIC)
 SET_TARGET_PROPERTIES(prof PROPERTIES OUTPUT_NAME "cjprof")
 install(TARGETS prof LIBRARY DESTINATION lib RUNTIME DESTINATION lib)
-
-if(USE_CXX17_FEATURES)
-    add_compile_definitions(USE_CXX17_FEATURES)
-endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(Commands)
