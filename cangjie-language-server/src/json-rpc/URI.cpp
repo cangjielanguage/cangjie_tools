@@ -187,7 +187,13 @@ URI URI::Parse(const std::string& origUri)
     auto schemeStr = uri.substr(0, pos);
     u.scheme = PercentDecode(schemeStr);
     uri = uri.substr(pos + 1);
-    if (uri.compare(0, URI_SECOND_POS, "//") == 0) {
+    // Legacy clients use file:/prefix/path for /path. Only consume the
+    // prefix when there is a following path, never for file:/ or file:/a.
+    const bool legacyFile = u.scheme == "file" && uri.size() > URI_SECOND_POS &&
+        uri.front() == '/' && uri[1] != '/' && uri.find('/', URI_SECOND_POS) != std::string::npos;
+    if (legacyFile) {
+        uri.erase(0, uri.find('/', URI_SECOND_POS));
+    } else if (uri.compare(0, URI_SECOND_POS, "//") == 0) {
         uri = uri.substr(URI_SECOND_POS); // URI Format file:///%d
         pos = uri.find('/');
         u.authority = PercentDecode(uri.substr(0, pos));

@@ -22,6 +22,9 @@ protected:
 
 TEST_F(ProtocolTest, ParsesUriAuthorityAndEscapes)
 {
+    EXPECT_EQ(URI::Parse("file:/workspace/demo/src/main.cj"), URI("file", "", "/demo/src/main.cj"));
+    EXPECT_EQ(URI::Parse("file:/x/workspace/main.cj"), URI("file", "", "/workspace/main.cj"));
+    EXPECT_EQ(URI::Parse("file:///workspace/demo"), URI("file", "", "/workspace/demo"));
     EXPECT_EQ(URI::Parse("file:/a"), URI("file", "", "/a"));
     EXPECT_EQ(URI::Parse("file:/"), URI("file", "", "/"));
     EXPECT_EQ(URI::Parse("file://host"), URI("file", "host", ""));
