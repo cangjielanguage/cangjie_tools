@@ -1966,9 +1966,9 @@ bool CompilerCangjieProject::Compiler(const std::string &moduleUri,
     stdLibPath = stdLibPathOption;
     cangjiePath = environment.cangjiePath;
     // get compat version from initializationOptions, empty means the compiler default behavior
-    if (initializationOptions.contains(COMPAT_VERSION_OPTION())) {
-        compatVersion = initializationOptions.value(COMPAT_VERSION_OPTION(), "");
-    }
+    const auto compat = initializationOptions.find(COMPAT_VERSION_OPTION());
+    compatVersion = compat != initializationOptions.end() && compat->is_string()
+        ? compat->get<std::string>() : std::string{};
 
     // init moduleManger
     nlohmann::json multiModuleOption = nullptr;

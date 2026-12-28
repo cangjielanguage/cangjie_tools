@@ -1018,11 +1018,12 @@ std::string Digest(const std::string &pkgPath)
     }
     // scan package source and digest
     std::string reason;
-    std::string contents;
+    const auto *project = CompilerCangjieProject::GetInstance();
+    std::string contents = project ? project->GetCompatVersion() + "|" : "|";
     // pkgPath is a regular file
     if (!IsDir(pkgPath) && HasExtension(pkgPath, "cj")) {
         contents += Cangjie::CANGJIE_VERSION;
-        contents = FileUtil::ReadFileContent(pkgPath, reason).value_or("");
+        contents += FileUtil::ReadFileContent(pkgPath, reason).value_or("");
         return std::to_string(std::hash<std::string>{}(contents));
     }
 
@@ -1048,6 +1049,9 @@ std::string DigestForCjo(const std::string &cjoPath)
     std::string reason;
     std::string contents = FileUtil::ReadFileContent(cjoPath, reason).value_or("");
     contents += Cangjie::CANGJIE_VERSION + cjoPath;
+    if (const auto *project = CompilerCangjieProject::GetInstance()) {
+        contents += "|" + project->GetCompatVersion();
+    }
     return std::to_string(std::hash<std::string>{}(contents));
 }
 

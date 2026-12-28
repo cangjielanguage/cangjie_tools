@@ -524,10 +524,14 @@ bool CjdIndexer::CheckCjdCache()
 
 std::string CjdIndexer::GetValidCode()
 {
-    std::string contents;
+    const auto *project = CompilerCangjieProject::GetInstance();
+    std::string contents = project ? project->GetCompatVersion() + "|" : "|";
+    const auto indexDir = JoinPath(JoinPath(cjdCachePath, ".cache"), "index");
+    auto files = FileUtil::GetAllFilesUnderCurrentPath(indexDir, "idx", false);
+    std::sort(files.begin(), files.end());
     std::string reason;
-    for (auto& file: FileUtil::GetAllFilesUnderCurrentPath(cjdCachePath, "idx")) {
-        contents += file + FileUtil::ReadFileContent(file, reason).value_or("");
+    for (const auto &file : files) {
+        contents += file + FileUtil::ReadFileContent(JoinPath(indexDir, file), reason).value_or("");
     }
     contents += GetCjdSourceFingerprint();
     return std::to_string(std::hash<std::string>{}(contents));
