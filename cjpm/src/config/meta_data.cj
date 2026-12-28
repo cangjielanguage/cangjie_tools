@@ -101,14 +101,21 @@ public class IndexDep <: Serializable<IndexDep> {
             .add(field<?String>(INDEX_OUTPUT_TYPE, if (this.outputType.isValid) { this.outputType.toString() } else { None }))
     }
 
+    /**
+     * @throws Exception if the index entry or its dependency name is invalid.
+     */
     public static func deserialize(dm: DataModel): IndexDep {
         var dms = match (dm) {
             case data: DataModelStruct => data
             case _ => throw Exception("Bad artifact index")
         }
 
+        let name = String.deserialize(dms.get(INDEX_DEP_NAME))
+        if (!Regex("^(${REGEXP_PKG_VALUE}::)?${REGEXP_PKG_VALUE}\\z").matches(name)) {
+            throw Exception("Invalid dependency name in artifact index")
+        }
         IndexDep(
-            String.deserialize((dms.get(INDEX_DEP_NAME) as DataModelString) ?? DataModelString("")),
+            name,
             String.deserialize((dms.get(INDEX_DEP_REQUIRE) as DataModelString) ?? DataModelString("")),
             Option<String>.deserialize(dms.get(INDEX_DEP_TARGET)),
             Option<String>.deserialize(dms.get(INDEX_DEP_TYPE)),
