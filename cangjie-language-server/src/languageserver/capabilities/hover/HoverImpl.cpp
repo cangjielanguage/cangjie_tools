@@ -628,7 +628,8 @@ int HoverImpl::FindHover(const ArkAST &ast, Hover &result, Cangjie::Position pos
     };
     Ptr<Cangjie::AST::Node> node = syms[0]->node;
     SetRangForInterpolatedString(curToken, node, range);
-    if (curToken.Value().substr(0, 1) == "`" && curToken.Value().substr(curToken.Value().size() - 1, 1) == "`") {
+    const auto &spelling = curToken.Value();
+    if (spelling.size() >= 2 && spelling.front() == '`' && spelling.back() == '`') {
         range.start = range.start + 1;
         range.end = range.end - 1;
     }
