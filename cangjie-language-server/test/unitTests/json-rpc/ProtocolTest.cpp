@@ -732,6 +732,33 @@ TEST_F(ProtocolTest, ToJSON_ExecutableRange_ValidInput) {
     EXPECT_EQ(reply["range"]["end"]["character"], 20);
 }
 
+TEST_F(ProtocolTest, SignatureOrderingDistinguishesEqualArityOverloads)
+{
+    Signatures first;
+    first.label = "f";
+    first.parameters = {"a"};
+    Signatures second = first;
+    second.parameters = {"b"};
+    EXPECT_FALSE(first < first);
+    EXPECT_TRUE(first < second);
+    EXPECT_FALSE(second < first);
+    std::set<Signatures> signatures{first, second, first};
+    EXPECT_EQ(signatures.size(), 2u);
+}
+
+TEST_F(ProtocolTest, CodeLensOrderingIncludesCommandArguments)
+{
+    CodeLens first{};
+    CodeLens second{};
+    ExecutableRange target{};
+    target.functionName = "first";
+    first.command.arguments.insert(target);
+    target.functionName = "second";
+    second.command.arguments.insert(target);
+    std::set<CodeLens> lenses{first, second, first};
+    EXPECT_EQ(lenses.size(), 2u);
+}
+
 // Test case for CodeLens ToJSON
 TEST_F(ProtocolTest, ToJSON_CodeLens_ValidInput) {
     CodeLens params;
