@@ -11,6 +11,11 @@
 #include "cangjie/Parse/Parser.h"
 #include "cangjie/Utils/FileUtil.h"
 
+#ifdef __linux__
+#include <sys/stat.h>
+#else
+#include <filesystem>
+#endif
 #include <istream>
 #include <string>
 
@@ -28,11 +33,6 @@ constexpr int MIN_INDENT_WIDTH = 0;
 constexpr int MAX_INDENT_WIDTH = 8;
 constexpr int MIN_METHOD_CHAIN_LEVEL = 2;
 constexpr int MAX_METHOD_CHAIN_LEVEL = 10;
-#ifdef _WIN32
-const std::string DELIMITER = "\\";
-#else
-const std::string DELIMITER = "/";
-#endif
 
 int FmtFile(const std::string& fmtFilePath, const std::string& fileOutputPath, const Region region)
 {
@@ -52,30 +52,51 @@ int FmtFile(const std::string& fmtFilePath, const std::string& fileOutputPath, c
     return OK;
 }
 
+bool NeedsCjSuffix(const std::string& path, const std::string& name)
+{
+    // Keep the existing behavior for directory-only paths.
+    if (name.empty() || name == "." || name == "..") {
+        return path.find(".cj") == std::string::npos;
+    }
+    return path.size() < MINIMUM_CJ_FILE_NAME || !HasEnding(name, ".cj");
+}
+
+bool MayOverwriteSource(const std::string& source, const std::string& target)
+{
+#ifdef __linux__
+    struct stat src {};
+    struct stat dst {};
+    return stat(source.c_str(), &src) != 0 || stat(target.c_str(), &dst) != 0 ||
+        (src.st_dev == dst.st_dev && src.st_ino == dst.st_ino);
+#else
+    std::error_code ec;
+    return std::filesystem::equivalent(source, target, ec) || ec;
+#endif
+}
+
 int EditFileNameAndPath(std::string& fmtFilePath, std::string& fileOutputPath)
 {
-    std::string currentPath = FileUtil::GetAbsPath(".") | FileUtil::IdenticalFunc;
     if (!FileUtil::FileExist(fmtFilePath)) {
         Errorln("Source file not exist!");
         return ERR;
     }
     fmtFilePath = FileUtil::GetAbsPath(fmtFilePath) | FileUtil::IdenticalFunc;
     if (!fileOutputPath.empty()) {
-        if (fileOutputPath.size() < MINIMUM_CJ_FILE_NAME || fileOutputPath.find(".cj") == std::string::npos) {
-            fileOutputPath = fileOutputPath + ".cj";
+        const auto name = FileUtil::GetFileName(fileOutputPath);
+        const auto dir = name == fileOutputPath ? "." : fileOutputPath.substr(0, fileOutputPath.size() - name.size());
+        const auto parent = FileUtil::GetAbsPath(dir);
+        if (!parent || !FileUtil::IsDir(*parent)) {
+            Errorln("Cannot resolve output directory: " + dir);
+            return ERR;
         }
-        const std::string outArgs = fileOutputPath;
-        if (std::strrchr(outArgs.c_str(), DELIMITER[0])) {
-            std::string outNamePtr = std::strrchr(outArgs.c_str(), DELIMITER[0]);
-            if (fileOutputPath != outNamePtr) {
-                std::string path =
-                    fileOutputPath.substr(0, (fileOutputPath.size() - std::string(outNamePtr).size()) + 1);
-                fileOutputPath =
-                    (FileUtil::GetAbsPath(path) | FileUtil::IdenticalFunc) + DELIMITER + std::string(outNamePtr);
+        if (NeedsCjSuffix(fileOutputPath, name)) {
+            fileOutputPath += ".cj";
+            if (FileUtil::FileExist(fileOutputPath) && MayOverwriteSource(fmtFilePath, fileOutputPath)) {
+                Errorln("Adding .cj may overwrite the source file.");
+                return ERR;
             }
-        } else {
-            fileOutputPath = currentPath + DELIMITER + fileOutputPath;
         }
+        fileOutputPath = FileUtil::JoinPath(*parent, FileUtil::GetFileName(fileOutputPath));
     } else {
         fileOutputPath = fmtFilePath;
     }
@@ -533,16 +554,34 @@ int main(int argc, char** argv, const char** envp)
 {
     OptionContext& optionContext = OptionContext::GetInstance();
     bool isFile = false;
+    const char* leadingOutput = nullptr;
+    bool seenPath = false;
     Region region = Region::wholeFile;
     optionContext.SetCangjieHome(CheckAndSetCangjieHome(envp));
 
     int ch;
     const std::string optString = "hvo:d:f:l:c:";
     while ((ch = getopt(argc, argv, optString.c_str())) != -1) {
+        if (!seenPath && ch == 'o') {
+            leadingOutput = optarg;
+            seenPath = true;
+            continue;
+        }
+        seenPath = seenPath || ch == 'f' || ch == 'd';
+        if (leadingOutput && (ch == 'd' || ch == 'o' || ch == 'h' || ch == 'v')) {
+            if (VerifydirOutputPath(leadingOutput) != OK) {
+                return ERR;
+            }
+            optionContext.SetDirOutputPath(leadingOutput);
+            leadingOutput = nullptr;
+        }
         int res = HandleOption(ch, optarg, isFile, region, optionContext);
         if (res != OK || ch == 'h' || ch == 'v') {
             return res;
         }
+    }
+    if (leadingOutput && ConfigureOutputArgs(leadingOutput, isFile, optionContext) != OK) {
+        return ERR;
     }
     return CheckArguments(argc, argv) ? DoFormat(region) : ERR;
 }
