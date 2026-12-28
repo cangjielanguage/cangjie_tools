@@ -57,7 +57,8 @@ std::string GetMultiImportPrefix(const std::vector<Cangjie::Token> &inputTokens)
 {
     std::string prefix;
     std::vector<std::string> items;
-    for (size_t i = 0; inputTokens[i].kind != Cangjie::TokenKind::LCURL; ++i) {
+    size_t i = 0;
+    for (; i < inputTokens.size() && inputTokens[i].kind != Cangjie::TokenKind::LCURL; ++i) {
         if (inputTokens[i].kind == Cangjie::TokenKind::IMPORT ||
             Utils::In(inputTokens[i].kind, {Cangjie::TokenKind::PUBLIC, Cangjie::TokenKind::PRIVATE,
                                              Cangjie::TokenKind::PROTECTED, Cangjie::TokenKind::INTERNAL})) {
@@ -68,7 +69,7 @@ std::string GetMultiImportPrefix(const std::vector<Cangjie::Token> &inputTokens)
         }
     }
 
-    if (items.empty()) {
+    if (i == inputTokens.size() || items.empty()) {
         return {};
     }
 
@@ -271,8 +272,8 @@ std::string GetInterpolationPrefix(const ark::ArkAST &input, const StringPart &s
 }
 
 namespace ark {
-Token CompletionImpl::curToken = Token(TokenKind::INIT);
-bool CompletionImpl::needImport = false;
+thread_local Token CompletionImpl::curToken = Token(TokenKind::INIT);
+thread_local bool CompletionImpl::needImport = false;
 std::unordered_set<std::string> CompletionImpl::externalImportSym = {"ohos.ark_interop_macro:Interop"};
 
 CompletionItem CodeCompletion::Render(const std::string &sortText, const std::string &prefix) const
@@ -300,6 +301,9 @@ void CompletionImpl::CodeComplete(const ArkAST &input,
 {
     Trace::Log("CodeComplete in.");
 
+    if (!input.file || !input.packageInstance || !input.sourceManager) {
+        return;
+    }
     // update pos fileID
     pos.fileID = input.fileID;
     // adjust position from IDE to AST
@@ -362,7 +366,11 @@ void CompletionImpl::CodeComplete(const ArkAST &input,
 void CompletionImpl::FasterComplete(
     const ArkAST &input, Cangjie::Position pos, CompletionResult &result, int index, std::string &prefix)
 {
-    if (!input.packageInstance) { return; }
+    if (!input.file || !input.packageInstance || !input.semaCache || !input.semaCache->file ||
+        !input.semaCache->packageInstance || !input.semaCache->packageInstance->ctx ||
+        index < 0 || static_cast<size_t>(index) >= input.tokens.size()) {
+        return;
+    }
     auto &importManager =
         needImport ? input.packageInstance->importManager : input.semaCache->packageInstance->importManager;
     DotCompleterByParse dotCompleter(*(input.semaCache->packageInstance->ctx), result, importManager,
@@ -594,7 +602,7 @@ void CompletionImpl::AutoImportPackageComplete(const ArkAST &input, CompletionRe
 bool CompletionImpl::IsAlreadyImportedIf(const ArkAST &input)
 {
     const std::string IFPACKAGE = "ohos.arkui.component.ifcomponent";
-    if (!input.semaCache || !input.semaCache->packageInstance) {
+    if (!input.semaCache || !input.semaCache->file || !input.semaCache->packageInstance) {
         return true;
     }
     auto ifDecls =
@@ -716,7 +724,8 @@ IfImportInfo CompletionImpl::GetIfImportInfo(const ArkAST &input, Position pos, 
     if (lowerPrefix != "i" && lowerPrefix != "if") {
         return info;
     }
-    if (IsAlreadyImportedIf(input)) {
+    if (!input.semaCache || !input.semaCache->file || !input.semaCache->packageInstance ||
+        !input.semaCache->packageInstance->ctx || IsAlreadyImportedIf(input)) {
         return info;
     }
 
@@ -939,6 +948,11 @@ void CompletionImpl::HandleExternalSymAutoImport(CompletionResult &result, const
 void CompletionImpl::NormalParseImpl(
     const ArkAST &input, const Cangjie::Position &pos, CompletionResult &result, int index, std::string &prefix)
 {
+    if (!input.file || !input.packageInstance || !input.semaCache || !input.semaCache->file ||
+        !input.semaCache->packageInstance || !input.semaCache->packageInstance->ctx ||
+        index < 0 || static_cast<size_t>(index) >= input.tokens.size()) {
+        return;
+    }
     TokenKind beforePrefixKind = TokenKind::INIT;
     if (index > 0) {
         beforePrefixKind = input.tokens[static_cast<unsigned int>(index - 1)].kind;
@@ -968,6 +982,7 @@ void CompletionImpl::NormalParseImpl(
     // modifier? import {[module] }
     // modifier? import {std.collection.ArrayList, [module]}
     if (IsPreamble(input, pos)) {
+        if (!input.file->curPackage) { return; }
         auto curModule = CompilerCangjieProject::GetInstance()->GetModuleNameByFile(
             input.file->filePath, input.file->curPackage->fullPackageName);
         bool includeScriptRequire = CompilerCangjieProject::GetInstance()->IsBuildScriptFile(input.file->filePath);
