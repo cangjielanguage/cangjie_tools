@@ -518,6 +518,10 @@ SQL(MultiInsertCrossSymbolsValue,
     ?,
     ?,
     ?,
+    ?,
+    ?,
+    ?,
+    ?,
     ?
   )
 );
