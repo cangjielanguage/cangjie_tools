@@ -25,7 +25,7 @@
 namespace ark {
 class DocumentHighlightImpl {
 public:
-    static std::string curFilePath;
+    static thread_local std::string curFilePath;
 
     static void
     FindDocumentHighlights(const ArkAST &ast, std::set<DocumentHighlight> &result, Cangjie::Position pos);

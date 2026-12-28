@@ -7,7 +7,7 @@
 #include "CodeLensImpl.h"
 
 namespace ark {
-std::string CodeLensImpl::curFilePath;
+thread_local std::string CodeLensImpl::curFilePath;
 const std::string TITLE_RUN = "run";
 const std::string TITLE_DEBUG = "debug";
 const std::string COMMAND_TEST_RUN = "cangjie.test.run";
@@ -76,6 +76,9 @@ void HandleFuncTest(
 
 void GetTestRange(std::vector<CodeLens> &result, const ArkAST &ast)
 {
+    if (!ast.file || !ast.packageInstance || !ast.packageInstance->ctx || !ast.packageInstance->ctx->searcher) {
+        return;
+    }
     const std::string macroExpandDeclQuery = "ast_kind:macro_expand_decl";
     const auto macroExpandDeclSymbols = ast.packageInstance->ctx->searcher->Search(*ast.packageInstance->ctx,
         macroExpandDeclQuery, Sort::posDesc, {ast.file->fileHash});
