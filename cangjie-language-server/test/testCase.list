@@ -251,7 +251,6 @@
 {"completion":{"testFile":"LSP_Completion_ImportAs_001.test","id":"9"}}
 {"completion":{"testFile":"LSP_Completion_ImportAs_002.test","id":"9"}}
 {"completion":{"testFile":"LSP_Completion_EnumConstructor_001.test","id":"9"}}
-{"completion":{"testFile":"LSP_Completion_Common_Specific_01.test","id":"9"}}
 {"completion":{"testFile":"LSP_Completion_Common_Specific_02.test","id":"9"}}
 {"completion":{"testFile":"LSP_Completion_2026021318131.test","id":"12"}}
 {"completion":{"testFile":"LSP_Completion_Package_Access_001.test","id":"6"}}

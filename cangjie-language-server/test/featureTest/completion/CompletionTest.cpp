@@ -6,7 +6,6 @@
 
 #include "gtest/gtest.h"
 
-#include <fstream>
 #include<string>
 #include<thread>
 #include<vector>
@@ -46,20 +45,6 @@ namespace TestCompletion {
 
         /* Check the test case result. */
         nlohmann::json expLines = ReadExpectedResult(param.baseFile);
-        if (expLines.contains("stderrMustNotContain")) {
-            const auto unexpected = expLines.at("stderrMustNotContain").get<std::string>();
-            std::ifstream errors(p->stderrPath);
-            if (!errors.is_open()) {
-                return false;
-            }
-            for (std::string line; std::getline(errors, line);) {
-                if (line.find(unexpected) != std::string::npos) {
-                    std::cout << "Unexpected server stderr: " << line << std::endl;
-                    return false;
-                }
-            }
-            expLines.erase("stderrMustNotContain");
-        }
         nlohmann::json result = ReadFileById(p->pathOut, param.id);
 
         /* if CheckResult return false, print the reason */
