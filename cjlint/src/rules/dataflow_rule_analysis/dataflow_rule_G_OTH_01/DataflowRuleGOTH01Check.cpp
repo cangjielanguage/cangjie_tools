@@ -27,7 +27,7 @@ static bool IsLoggerSubTy(const Cangjie::CHIR::ClassType* classType)
             return true;
         }
     }
-    const auto& extendDefs = classDef->GetExtends();
+    const auto& extendDefs = classDef->GetDeclaredExtends();
     for (auto extendDef : extendDefs) {
         for (auto interfaceTy : extendDef->GetImplementedInterfaceTys()) {
             if (IsLoggerSubTy(interfaceTy)) {
