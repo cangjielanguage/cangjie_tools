@@ -7,8 +7,16 @@
 #ifndef CJFMT_ENUMDECLFORMATTER_H
 #define CJFMT_ENUMDECLFORMATTER_H
 #include "DeclFormatter.h"
+#include "Format/DocProcessor/DocProcessor.h"
 
 namespace Cangjie::Format {
+class EnumConstructorsProcessor : public DocProcessor {
+public:
+    using DocProcessor::DocProcessor;
+    void DocToString(std::string&, int& pos, std::pair<Doc, Mode>& current,
+        std::vector<std::pair<Doc, Mode>>& leftCmd) override;
+};
+
 class EnumDeclFormatter : public DeclFormatter {
 public:
     explicit EnumDeclFormatter(ASTToFormatSource& astToFormatSource, FormattingOptions& options)
@@ -19,7 +27,6 @@ public:
 
 private:
     void AddEnumMembers(Doc& doc, const Cangjie::AST::EnumDecl& enumDecl, int level);
-    void AddEnumBreakLineConstructors(Doc& doc, const Cangjie::AST::EnumDecl& enumDecl, int level);
     void AddEnumInheritedTypes(Doc& doc, const Cangjie::AST::EnumDecl& enumDecl, int level);
     void AddEnumDecl(Doc& doc, const Cangjie::AST::EnumDecl& enumDecl, int level);
     bool HasFirstOptionalSeparator(const AST::EnumDecl& ed);

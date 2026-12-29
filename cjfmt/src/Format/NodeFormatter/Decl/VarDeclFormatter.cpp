@@ -21,7 +21,7 @@ void VarDeclFormatter::AddVarDecl(Doc& outer, const Cangjie::AST::VarDecl& varDe
 {
     outer.type = DocType::CONCAT;
     outer.indent = level;
-    astToFormatSource.AddAnnotations(outer, varDecl.annotations, level);
+    astToFormatSource.AddAnnotations(outer, varDecl.annotations, level, !varDecl.TestAttr(Attribute::ENUM_CONSTRUCTOR));
     auto& doc = varDecl.initializer && !varDecl.annotations.empty() ?
         outer.members.emplace_back(DocType::CONCAT, level, "") : outer;
     astToFormatSource.AddModifier(doc, varDecl.modifiers, level);
