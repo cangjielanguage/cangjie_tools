@@ -403,17 +403,19 @@ func prepareBuild(buildConfig: BuildConfig, curResolveData: ModuleResolve): Unit
         }
     }
 
+    collectParentPackages(buildConfig)
+}
+
+private func collectParentPackages(buildConfig: BuildConfig): Unit {
     for (pkgName in buildConfig.packageList.all) {
-        if (buildConfig.packageList.isExe(pkgName)) {
-            continue
-        }
-        let parentPkg: String = getParentPkgName(pkgName)
-        if (buildConfig.packageList.all.contains(parentPkg) || buildConfig.requiredForTests) {
-            buildConfig.hasSubPkgs.add(parentPkg)
+        var parentPkg = getParentPkgName(pkgName)
+        while (!parentPkg.isEmpty()) {
+            if (buildConfig.packageList.all.contains(parentPkg) || buildConfig.requiredForTests) {
+                buildConfig.hasSubPkgs.add(parentPkg)
+            }
+            parentPkg = getParentPkgName(parentPkg)
         }
     }
-
-    return
 }
 
 // Call cjc to compile.

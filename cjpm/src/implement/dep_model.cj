@@ -160,6 +160,11 @@ class DepModel {
             return (checkFlag, mockUsed)
         }
 
+        return resolveDependencies(mockUsed)
+    }
+
+    private func resolveDependencies(memberMockUsed: Bool): BuildCheckResult {
+        var mockUsed = memberMockUsed
         // get all dependencies from central repository
         this.depAnalysisEngine.replaceMap = this.replaceMap
         if (!this.depAnalysisEngine.analyseRepoDeps()) {
@@ -199,23 +204,9 @@ class DepModel {
 
         propagateFeatures()
 
-        for (name in this.depAnalysisEngine.finalDepMap.keys()) {
-            this.globalConfig.modulePath = this.depAnalysisEngine.finalDepMap[name].rootModulePath
-            let (checkStatus, mockFlag) = this.moduleCheck(
-                this.depAnalysisEngine.finalDepMap[name].sourcePath,
-                this.depAnalysisEngine.finalDepMap[name].tomlInfo
-            )
-            checkFlag = checkFlag && checkStatus
-            mockUsed = mockUsed || mockFlag
-            if (!checkFlag) {
-                return (checkFlag, mockUsed)
-            }
-        }
-
         if (COMMON_INFO.inWorkspace) {
             this.globalConfig.overrideCompileOption = COMMON_INFO.overrideCompileOption
             this.globalConfig.nativeOverrideOption = COMMON_INFO.nativeOverrideCompileOption
-            this.globalConfig.rootName = WORKSPACE_NAME
         } else {
             this.globalConfig.overrideCompileOption =
                 this.depAnalysisEngine.finalDepMap[this.globalConfig.rootName].tomlInfo.pkg.overrideCompileOption
@@ -229,6 +220,22 @@ class DepModel {
             this.globalConfig.nativeOverrideOption = replaceEnvVars(this.globalConfig.nativeOverrideOption)
         } else {
             return (overrideEnvFlag, mockUsed)
+        }
+
+        for (name in this.depAnalysisEngine.finalDepMap.keys()) {
+            this.globalConfig.modulePath = this.depAnalysisEngine.finalDepMap[name].rootModulePath
+            let (checkStatus, mockFlag) = this.moduleCheck(
+                this.depAnalysisEngine.finalDepMap[name].sourcePath,
+                this.depAnalysisEngine.finalDepMap[name].tomlInfo
+            )
+            mockUsed = mockUsed || mockFlag
+            if (!checkStatus) {
+                return (false, mockUsed)
+            }
+        }
+
+        if (COMMON_INFO.inWorkspace) {
+            this.globalConfig.rootName = WORKSPACE_NAME
         }
 
         if (this.globalConfig.resolveType == RESOLVE_BUILD) {
@@ -467,7 +474,12 @@ class DepModel {
             this.globalConfig.scriptList.add(scriptConfig)
         }
 
-        if (!verifyModuleConfigPost(tomlInfo, path, isTest: this.globalConfig.isTest)) {
+        return checkModulePackages(path, tomlInfo)
+    }
+
+    private func checkModulePackages(path: String, tomlInfo: TomlInfo): BuildCheckResult {
+        if (!verifyModuleConfigPost(tomlInfo, path, isTest: this.globalConfig.isTest,
+            isDebug: this.globalConfig.isDebug)) {
             return FAILED_BUILD_CHECK_RESULT
         }
 
@@ -1165,7 +1177,12 @@ class DepModel {
                     pkgInfo.hasTestFiles = pkg.hasTestFiles
                     pkgInfo.features = features
                     pkgInfo.featureDeducer = deducer
-                    let (flag, mockUsed) = runPackageTask(pkgInfo, pkg.timeStamp, directDeps)
+                    var scanOptions = pkgInfo.compileOption
+                    if (let Some(config) <- tomlInfo.pkg.packageConfiguration.get(pkg.name)) {
+                        scanOptions += " " + config.compileOption
+                    }
+                    scanOptions += " " + this.globalConfig.overrideCompileOption
+                    let (flag, mockUsed) = runPackageTask(pkgInfo, pkg.timeStamp, directDeps, scanOptions)
                     scanDepSem.release()
                     return (flag, mockUsed)
                 })
@@ -1186,9 +1203,10 @@ class DepModel {
         return (checkSuccessful, mockUsed)
     }
 
-    func runPackageTask(pkgInfo: ResolveItem, timeStamp: Int64, directDeps: HashSet<String>): BuildCheckResult {
+    func runPackageTask(pkgInfo: ResolveItem, timeStamp: Int64, directDeps: HashSet<String>,
+        scanOptions: String): BuildCheckResult {
 
-        let info = getPackageInfo(pkgInfo.packagePath, pkgInfo.compileOption, pkgInfo.customizedOption, timeStamp) ??
+        let info = getPackageInfo(pkgInfo.packagePath, scanOptions, pkgInfo.customizedOption, timeStamp) ??
             return FAILED_BUILD_CHECK_RESULT
 
         pkgInfo.fullName = info.packageName
@@ -1254,7 +1272,7 @@ class DepModel {
         if (dep == rootPkgName) {
             flag = (tomlInfo.pkg.outputType == Exe)
         }
-        if (tomlInfo.pkg.packageConfiguration.contains(dep)) {
+        if (tomlInfo.pkg.packageConfiguration.contains(dep) && tomlInfo.pkg.packageConfiguration[dep].outputType.isValid) {
             flag = (tomlInfo.pkg.packageConfiguration[dep].outputType == Exe)
         }
 
@@ -1495,20 +1513,22 @@ func constructSource(modulePath: String, srcDir: String, sourceSets: SourceLocat
 }
 
 func getAllPkgs(srcDir: CJMPSource, rootPkgName: String): Array<PackageInfo> {
-    var pkgDirQueue = [srcDir]
+    var pkgDirQueue = [(srcDir, rootPkgName)]
     var validPkgs = ArrayList<PackageInfo>()
     var pathDepth = 0
     do {
         pathDepth++
-        var temp = Array<CJMPSource>().iterator()
-        for (pkgDir in pkgDirQueue) {
-            let p = initPackageInfo(pkgDir)
+        let temp = ArrayList<(CJMPSource, String)>()
+        for ((pkgDir, name) in pkgDirQueue) {
+            let p = initPackageInfo(pkgDir, name)
                 .inspectErr { e => println(e) }
                 .ok ?? continue
             validPkgs.add(p)
-            temp = temp |> concat(pkgDir.dirs())
+            for (child in pkgDir.dirs()) {
+                temp.add((child, name + "." + child.allPaths[0].fileName))
+            }
         }
-        pkgDirQueue = temp |> collectArray
+        pkgDirQueue = temp.toArray()
     } while (pkgDirQueue.size != 0)
 
     if (pathDepth > 20) {
@@ -1517,7 +1537,7 @@ func getAllPkgs(srcDir: CJMPSource, rootPkgName: String): Array<PackageInfo> {
     return validPkgs.toArray()
 }
 
-func initPackageInfo(pkgDir: CJMPSource): Result<PackageInfo, String> {
+func initPackageInfo(pkgDir: CJMPSource, name: String): Result<PackageInfo, String> {
     var hasTestFile = false
     var hasProdFile = false
     var timeStamp: Int64 = Int64.Min
@@ -1532,7 +1552,7 @@ func initPackageInfo(pkgDir: CJMPSource): Result<PackageInfo, String> {
         }
     }
     if (hasTestFile || hasProdFile) {
-        return Ok(PackageInfo(pkgDir, timeStamp, hasTestFile, hasProdFile))
+        return Ok(PackageInfo(pkgDir, timeStamp, hasTestFile, hasProdFile, name))
     }
     if (pkgDir.allPaths.size == 1) {
         return Err("Warning: there is no '.cj' file in directory '${pkgDir.allPaths[0]}', and its subdirectories will not be scanned as source code")

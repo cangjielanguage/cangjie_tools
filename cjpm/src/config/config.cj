@@ -1003,7 +1003,8 @@ public struct PackageInfo {
         public let sources: CJMPSource,
         public let timeStamp: Int64,
         public let hasTestFiles: Bool,
-        public let hasProdFiles: Bool
+        public let hasProdFiles: Bool,
+        public let name: String
     ) {}
 }
 

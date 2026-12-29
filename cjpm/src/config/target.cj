@@ -265,18 +265,15 @@ func mergeTargetConfig(path: String, oriInfo: TargetInfo, targetConfigMap: HashM
 }
 
 public func verifyTargetConfig(targetConfigMap: HashMap<String, TargetConfig>, path: String, configFilePath: String,
-    isTest!: Bool = false, requireCLibs!: Bool = true): Bool {
-    if (targetConfigMap.contains(targetConfigName) && (!verifyTargetInfo(
-        targetConfigMap[targetConfigName].commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[targetConfigName].debugTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[targetConfigName].releaseTargetInfo, path, configFilePath, isTest, requireCLibs))) {
-        return false
-    }
-    if (!crossCompileTarget.isEmpty() && targetConfigMap.contains(crossCompileTarget) && (!verifyTargetInfo(
-        targetConfigMap[crossCompileTarget].commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[crossCompileTarget].debugTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[crossCompileTarget].releaseTargetInfo, path, configFilePath, isTest, requireCLibs))) {
-        return false
+    isTest!: Bool = false, requireCLibs!: Bool = true, isDebug!: Bool = false): Bool {
+    for (name in [targetConfigName, crossCompileTarget] where !name.isEmpty()) {
+        if (let Some(config) <- targetConfigMap.get(name)) {
+            let mode = if (isDebug) { config.debugTargetInfo } else { config.releaseTargetInfo }
+            if (!verifyTargetInfo(config.commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
+                !verifyTargetInfo(mode, path, configFilePath, isTest, requireCLibs)) {
+                return false
+            }
+        }
     }
     return true
 }

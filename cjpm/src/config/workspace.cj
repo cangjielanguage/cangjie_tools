@@ -164,7 +164,8 @@ public func checkForWorkspace(rootPath: String, tomlInfo: TomlInfo, memberModule
     }
     COMMON_INFO.inWorkspace = true
 
-    if (!verifyModuleConfig(tomlInfo, rootPath, rootPath, isTest: options.isTest, requireCLibs: options.requireCLibs)) {
+    if (!verifyModuleConfig(tomlInfo, rootPath, rootPath, isTest: options.isTest,
+        requireCLibs: options.requireCLibs, isDebug: options.isDebug)) {
         return false
     }
     if (!configureWorkspaceOptions(rootPath, tomlInfo)) {
