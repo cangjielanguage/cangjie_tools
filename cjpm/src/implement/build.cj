@@ -1021,6 +1021,8 @@ func getTargetKeywords(compileTarget: String): (String, String) {
         platform = "darwin"
     } else if (compileTarget.contains("ohos")) {
         platform = "ohos"
+    } else if (compileTarget.contains("android")) {
+        platform = "android"
     } else if (compileTarget.contains("linux")) {
         platform = "linux"
     } else if (compileTarget.contains("windows") || compileTarget.contains("w64")) {
@@ -1038,7 +1040,7 @@ func getTargetKeywords(compileTarget: String): (String, String) {
 }
 
 func checkRuntimeLibDir(dirName: String, platform: String, framework: String): Bool {
-    if (dirName.contains("ohos") && (platform == "linux")) {
+    if (platform == "linux" && (dirName.contains("ohos") || dirName.contains("android"))) {
         return false
     }
     return dirName.contains(platform) && dirName.contains(framework)

@@ -432,6 +432,7 @@ class DepModel {
                 this.globalConfig.rootName = tomlInfo.pkg.name
             } else {
                 this.globalConfig.rootName = tomlInfo.pkg.organization + "::" + tomlInfo.pkg.name
+                COMMON_INFO.moduleVersionMap.add(this.globalConfig.rootName, tomlInfo.pkg.version)
             }
         }
         return (tomlInfo, curModulePath)

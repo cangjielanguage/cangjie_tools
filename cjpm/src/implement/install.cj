@@ -188,7 +188,9 @@ func isSkipBuild(installConfig: InstallConfig): Bool {
         }
         for (member in COMMON_INFO.buildMembers) {
             let memberTomlInfo: TomlInfo = loadModuleFile(member) ?? return false
-            COMMON_INFO.moduleVersionMap.add(memberTomlInfo.pkg.name, memberTomlInfo.pkg.version)
+            let pkg = memberTomlInfo.pkg
+            let name = if (pkg.organization.isEmpty()) { pkg.name } else { pkg.organization + "::" + pkg.name }
+            COMMON_INFO.moduleVersionMap.add(name, pkg.version)
         }
     }
     installConfig.globalConfig.originDir = installConfig.globalConfig.targetDir
