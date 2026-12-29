@@ -159,25 +159,27 @@ public func getAbsolutePath(path: String): (String, Bool) {
 }
 
 public func fileExists(path: String): Bool {
+    return fileExists(Path(path))
+}
+
+private func resolvedFileInfo(path: Path): ?FileInfo {
     if (!exists(path)) {
-        return false
-    } else if (FileInfo(path).isRegular()) {
-        return true
-    } else if (FileInfo(path).isSymbolicLink()) {
-        return FileInfo(canonicalize(path)).isRegular()
+        return None
     }
-    return false
+    let info = FileInfo(path)
+    if (!info.isSymbolicLink()) {
+        return info
+    }
+    try {
+        return FileInfo(canonicalize(path))
+    } catch (_: FSException) {
+        return None
+    }
 }
 
 public func fileExists(path: Path): Bool {
-    if (!exists(path)) {
-        return false
-    } else if (FileInfo(path).isRegular()) {
-        return true
-    } else if (FileInfo(path).isSymbolicLink()) {
-        return FileInfo(canonicalize(path)).isRegular()
-    }
-    return false
+    let info = resolvedFileInfo(path) ?? return false
+    return info.isRegular()
 }
 
 // A case-insensitive lookup alone cannot tell how the file is named on disk.
@@ -199,12 +201,6 @@ public func fileExistsWithExactName(path: Path): Bool {
 
 // Check whether path is an existing directory, following symbolic links when necessary.
 public func directoryExists(path: String): Bool {
-    if (!exists(path)) {
-        return false
-    } else if (FileInfo(path).isDirectory()) {
-        return true
-    } else if (FileInfo(path).isSymbolicLink()) {
-        return FileInfo(canonicalize(path)).isDirectory()
-    }
-    return false
+    let info = resolvedFileInfo(Path(path)) ?? return false
+    return info.isDirectory()
 }

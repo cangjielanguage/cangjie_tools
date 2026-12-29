@@ -242,19 +242,8 @@ public func verifyMembers(rootPath: String, members: ArrayList<String>, buildMem
         COMMON_INFO.members.add(absoluteMemberPath)
     }
 
-    let memberSize = COMMON_INFO.members.size
-    for (k in 0..memberSize) {
-        for (v in 0..memberSize) {
-            if (k == v) {
-                continue
-            }
-            if (checkParentDir(COMMON_INFO.members[k], COMMON_INFO.members[v])) {
-                eprintln("Error: member modules are not allowed to be nested at ${tomlDir}")
-                eprintln("    ${COMMON_INFO.members[k]}")
-                eprintln("    ${COMMON_INFO.members[v]}")
-                return false
-            }
-        }
+    if (!checkMemberNesting(COMMON_INFO.members, tomlDir)) {
+        return false
     }
 
     if (!verifyBuildMembers(rootPath, buildMembers, tomlDir)) {
@@ -276,6 +265,31 @@ public func verifyMembers(rootPath: String, members: ArrayList<String>, buildMem
         COMMON_INFO.buildMembers.add(all: repoForScriptSet)
     }
 
+    return true
+}
+
+// Member paths are already canonical. Check only complete directory components.
+private func checkMemberNesting(members: ArrayList<String>, tomlDir: String): Bool {
+    let paths = HashSet<String>(members)
+    let seen = HashSet<String>()
+    for (member in members) {
+        var ancestor = member
+        if (seen.add(member)) {
+            while (let Some(index) <- ancestor.lastIndexOf(PATH_SPLIT_CHAR)) {
+                ancestor = ancestor[..index]
+                if (paths.contains(ancestor)) {
+                    break
+                }
+            }
+            if (!paths.contains(ancestor)) {
+                continue
+            }
+        }
+        eprintln("Error: member modules are not allowed to be nested at ${tomlDir}")
+        eprintln("    ${ancestor}")
+        eprintln("    ${member}")
+        return false
+    }
     return true
 }
 
