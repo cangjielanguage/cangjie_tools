@@ -1035,6 +1035,34 @@ TEST_F(ProtocolTest, ToJSON_TextDocumentEdit_ValidInput) {
     EXPECT_EQ(reply["edits"][0]["newText"], "new content");
 }
 
+TEST_F(ProtocolTest, ToJSON_DocumentSymbol_IsolatesSiblingChildren)
+{
+    DocumentSymbol root{};
+    DocumentSymbol first{};
+    DocumentSymbol second{};
+    DocumentSymbol leaf{};
+    first.children.emplace_back().name = "alpha";
+    second.children.emplace_back().name = "beta";
+    root.children = {first, second, leaf};
+
+    json result;
+    json legacy;
+    ASSERT_TRUE(ToJSON(root, legacy));
+    const auto &legacyChildren = legacy.at("children");
+    ASSERT_EQ(legacyChildren.size(), root.children.size());
+    const auto accumulated = first.children.size() + second.children.size();
+    EXPECT_EQ(legacyChildren[1].at("children").size(), accumulated);
+    EXPECT_EQ(legacyChildren.back().at("children").size(), accumulated);
+    ASSERT_TRUE(ToJSON(root, result, true));
+    const auto &children = result.at("children");
+    ASSERT_EQ(children.size(), 3u);
+    ASSERT_EQ(children[0].at("children").size(), 1u);
+    EXPECT_EQ(children[0].at("children")[0].at("name"), "alpha");
+    ASSERT_EQ(children[1].at("children").size(), 1u);
+    EXPECT_EQ(children[1].at("children")[0].at("name"), "beta");
+    EXPECT_FALSE(children.back().contains("children"));
+}
+
 // Test case for DocumentSymbol ToJSON
 TEST_F(ProtocolTest, ToJSON_DocumentSymbol_ValidInput) {
     DocumentSymbol item;

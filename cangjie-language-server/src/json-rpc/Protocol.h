@@ -564,6 +564,7 @@ bool FromJSON(const nlohmann::json &params, DocumentLinkParams &reply);
 
 struct DocumentSymbolParams {
     TextDocumentIdentifier textDocument;
+    bool isolateSymbolChildren = false;
 };
 
 struct DocumentSymbol {
@@ -607,6 +608,7 @@ struct DocumentSymbol {
 bool FromJSON(const nlohmann::json &params, DocumentSymbolParams &dsReply);
 
 bool ToJSON(const DocumentSymbol &item, nlohmann::json &result);
+bool ToJSON(const DocumentSymbol &item, nlohmann::json &result, bool isolateSymbolChildren);
 
 struct CodeActionContext {
     std::vector<DiagnosticToken> diagnostics;

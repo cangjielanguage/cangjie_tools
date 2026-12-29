@@ -822,10 +822,17 @@ bool FromJSON(const nlohmann::json &params, DocumentSymbolParams &dsReply)
         return false;
     }
     dsReply.textDocument.uri.file = textDocument.value("uri", "");
+    dsReply.isolateSymbolChildren = params.contains("isolateSymbolChildren") &&
+        params["isolateSymbolChildren"] == true;
     return true;
 }
 
 bool ToJSON(const DocumentSymbol &item, nlohmann::json &result)
+{
+    return ToJSON(item, result, false);
+}
+
+bool ToJSON(const DocumentSymbol &item, nlohmann::json &result, bool isolateSymbolChildren)
 {
     result["name"] = item.name;
     result["kind"] = static_cast<int>(item.kind);
@@ -838,12 +845,17 @@ bool ToJSON(const DocumentSymbol &item, nlohmann::json &result)
     result["selectionRange"]["start"]["character"] = item.selectionRange.start.column;
     result["selectionRange"]["end"]["line"] = item.selectionRange.end.line;
     result["selectionRange"]["end"]["character"] = item.selectionRange.end.column;
-    nlohmann::json children;
+    // Older clients snapshot the accumulated child lists. Allow callers to
+    // request independent sibling trees without changing legacy responses.
+    nlohmann::json childJson;
     for (const auto &child: item.children) {
-        if (!ToJSON(child, children)) {
+        if (isolateSymbolChildren) {
+            childJson = nullptr;
+        }
+        if (!ToJSON(child, childJson, isolateSymbolChildren)) {
             continue;
         }
-        result["children"].push_back(children);
+        result["children"].push_back(childJson);
     }
     return true;
 }
