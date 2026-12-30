@@ -319,7 +319,10 @@ class DepModel {
         if (!tomlInfo.pkg.organization.isEmpty() && !tomlInfo.pkg.name.startsWith(organizationPrefix)) {
             tomlInfo.pkg.name = organizationPrefix + tomlInfo.pkg.name
         }
-        if (!this.verifyToml(tomlInfo, path, curModulePath) || !this.prepareModuleConfig(tomlInfo)) {
+        if (!this.verifyToml(tomlInfo, path, curModulePath)) {
+            return FAILED_BUILD_CHECK_RESULT
+        }
+        if (!this.prepareModuleConfig(tomlInfo)) {
             return FAILED_BUILD_CHECK_RESULT
         }
         if (let Some(depInfo) <- requires) {
