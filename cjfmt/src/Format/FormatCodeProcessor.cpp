@@ -264,6 +264,7 @@ void RegisterDocProcessors(ASTToFormatSource& toSourceManager, FormattingOptions
     toSourceManager.RegisterDocProcessors<DotProcessor>(DocType::DOT, options);
     toSourceManager.RegisterDocProcessors<SeparateProcessor>(DocType::SEPARATE, options);
     toSourceManager.RegisterDocProcessors<GroupProcessor>(DocType::GROUP, options);
+    toSourceManager.RegisterDocProcessors<EnumConstructorsProcessor>(DocType::ENUM_CONSTRUCTORS, options);
     toSourceManager.RegisterDocProcessors<SoftLineWithSpaceTypeProcessor>(DocType::SOFTLINE_WITH_SPACE, options);
     toSourceManager.RegisterDocProcessors<SoftLineTypeProcessor>(DocType::SOFTLINE, options);
     toSourceManager.RegisterDocProcessors<BreakParentTypeProcessor>(DocType::BREAK_PARENT, options);

@@ -11,6 +11,26 @@
 namespace Cangjie::Format {
 using namespace Cangjie::AST;
 
+void EnumConstructorsProcessor::DocToString(std::string&, int& pos, std::pair<Doc, Mode>& current,
+    std::vector<std::pair<Doc, Mode>>& leftCmd)
+{
+    auto& parts = current.first.members;
+    auto& values = parts.front();
+    // Only real constructors decide whether to expand. The optional ellipsis may wrap independently.
+    const bool forced = !values.members.empty() && values.members.back().type == DocType::BREAK_PARENT;
+    const bool expand = forced || !Fits({values, Mode::MODE_FLAT}, options.lineLength - pos);
+    auto push = [&](Doc& part) {
+        const bool split = expand && part.type == DocType::SOFTLINE_WITH_SPACE;
+        leftCmd.emplace_back(std::move(part), split ? Mode::MODE_BREAK : Mode::MODE_FLAT);
+    };
+    for (size_t i = parts.size(); i > 1; --i) {
+        push(parts[i - 1]);
+    }
+    for (auto it = values.members.rbegin(); it != values.members.rend(); ++it) {
+        push(*it);
+    }
+}
+
 void EnumDeclFormatter::AddEnumDecl(Doc& doc, const Cangjie::AST::EnumDecl& enumDecl, int level)
 {
     doc.type = DocType::CONCAT;
@@ -36,10 +56,6 @@ void EnumDeclFormatter::AddEnumDecl(Doc& doc, const Cangjie::AST::EnumDecl& enum
     doc.members.emplace_back(DocType::LINE, level + 1, "");
     bool preserveMultilineConstructors = enumDecl.constructors.size() > 1 &&
         enumDecl.constructors.front()->begin.line != enumDecl.constructors.back()->begin.line;
-    if (preserveMultilineConstructors) {
-        AddEnumBreakLineConstructors(doc, enumDecl, level);
-        return;
-    }
     Doc valueGroup(DocType::GROUP, level + 1, "");
     FuncOptions funcOptions;
     funcOptions.patternOrEnum = true;
@@ -52,11 +68,17 @@ void EnumDeclFormatter::AddEnumDecl(Doc& doc, const Cangjie::AST::EnumDecl& enum
             valueGroup.members.emplace_back(DocType::SOFTLINE_WITH_SPACE, level + 1, "");
         }
     }
-    if (enumDecl.hasEllipsis) {
-        valueGroup.members.emplace_back(DocType::SOFTLINE_WITH_SPACE, level + 1, "");
-        valueGroup.members.emplace_back(DocType::STRING, level + 1, "| ...");
+    // Preserve forced breaks before comment budgets introduce line suffix boundaries.
+    Doc list(DocType::ENUM_CONSTRUCTORS, level + 1, "");
+    if (preserveMultilineConstructors || DocProcessor::MeasureFlat(valueGroup) < 0) {
+        valueGroup.members.emplace_back(DocType::BREAK_PARENT, level + 1, "");
     }
-    doc.members.emplace_back(valueGroup);
+    list.members.emplace_back(std::move(valueGroup));
+    if (enumDecl.hasEllipsis) {
+        list.members.emplace_back(DocType::SOFTLINE_WITH_SPACE, level + 1, "");
+        list.members.emplace_back(DocType::STRING, level + 1, "| ...");
+    }
+    doc.members.emplace_back(std::move(list));
     AddEnumMembers(doc, enumDecl, level);
     doc.members.emplace_back(DocType::LINE, level, "");
     doc.members.emplace_back(DocType::STRING, level, "}");
@@ -84,40 +106,6 @@ void EnumDeclFormatter::AddEnumInheritedTypes(Doc& doc, const Cangjie::AST::Enum
         }
     }
     doc.members.emplace_back(group);
-}
-
-void EnumDeclFormatter::AddEnumBreakLineConstructors(Doc& doc, const Cangjie::AST::EnumDecl& enumDecl, int level)
-{
-    auto& constructors = enumDecl.constructors;
-    bool firstConstructorHasBitOr = false;
-    if (!constructors.empty() && !enumDecl.bitOrPosVector.empty() &&
-        (constructors.front()->begin > enumDecl.bitOrPosVector.front())) {
-        firstConstructorHasBitOr = true;
-    }
-    bool first = true;
-    FuncOptions funcOptions;
-    funcOptions.patternOrEnum = true;
-    for (auto& cons : constructors) {
-        if (!first || firstConstructorHasBitOr) {
-            doc.members.emplace_back(DocType::STRING, level + 1, "| ");
-        }
-        first = false;
-        doc.members.emplace_back(astToFormatSource.ASTToDoc(cons.get(), level + 1, funcOptions));
-        if (cons != constructors.back()) {
-            doc.members.emplace_back(DocType::LINE, level + 1, "");
-        }
-    }
-    if (enumDecl.hasEllipsis) {
-        doc.members.emplace_back(DocType::LINE, level + 1, "");
-        doc.members.emplace_back(DocType::STRING, level + 1, "| ...");
-    }
-    if (!enumDecl.members.empty()) {
-        doc.members.emplace_back(DocType::SEPARATE, level + 1, "");
-        doc.members.emplace_back(DocType::LINE, level + 1, "");
-        astToFormatSource.AddBodyMembers(doc, enumDecl.members, level + 1);
-    }
-    doc.members.emplace_back(DocType::LINE, level, "");
-    doc.members.emplace_back(DocType::STRING, level, "}");
 }
 
 void EnumDeclFormatter::ASTToDoc(Doc& doc, Ptr<Cangjie::AST::Node> node, int level, FuncOptions&)

@@ -70,6 +70,7 @@ enum class DocType {
     DOC_COMMENT,
     LINE_COMMENT,
     SUFFIX_COMMENT,
+    ENUM_CONSTRUCTORS,
     SEPARATE,
     INVALID,
 };
