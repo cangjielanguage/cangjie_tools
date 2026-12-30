@@ -23,6 +23,9 @@ bool CjoLoader::Load()
     }
     if (package->fullPackageName != "default") {
         package = ci.importManager->LoadPackageFromCjo(package->fullPackageName, cjoPath);
+        if (!package) {
+            return false;
+        }
     }
     // We need to run PerformSema so that the typeManager gets populated. This is important to get information about
     // type hierarchy for instance.
