@@ -73,8 +73,7 @@ void FuncParamListFormatter::AddFuncParamList(
             Doc separator(DocType::SOFTLINE_WITH_SPACE, level + 1, "");
             separator.breakKind = BreakKind::LIST;
             args.members.emplace_back(std::move(separator));
-        }
-        if (n == funcParamList.params.back() && n->commaPos != INVALID_POSITION) {
+        } else if (funcParamList.hasVariableLenArg) {
             args.members.emplace_back(DocType::STRING, level + 1, ", ...");
         }
     }
