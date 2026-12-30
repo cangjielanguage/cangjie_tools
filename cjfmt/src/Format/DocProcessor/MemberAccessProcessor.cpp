@@ -38,61 +38,88 @@ bool ContainsForcedBreak(const Doc& doc)
 
 void FlattenChain(const Doc& doc, std::vector<Doc>& parts)
 {
-    if (doc.type == DocType::MEMBER_ACCESS || doc.type == DocType::CONCAT ||
-        (doc.type == DocType::GROUP && doc.layout == LayoutPolicy::LEGACY)) {
+    if (doc.type == DocType::MEMBER_ACCESS) {
         for (const auto& member : doc.members) {
             FlattenChain(member, parts);
         }
+    } else if (!doc.members.empty() && (doc.type == DocType::CONCAT ||
+        (doc.type == DocType::GROUP && doc.layout == LayoutPolicy::LEGACY))) {
+        // Only the leading child can continue the chain. Keep selectors, bodies and arguments intact.
+        FlattenChain(doc.members.front(), parts);
+        parts.insert(parts.end(), doc.members.begin() + 1, doc.members.end());
     } else {
         parts.emplace_back(doc);
     }
 }
 
-bool g_expandTransparentCommand(std::vector<std::pair<Doc, Mode>>& commands)
+bool IsAnnotatedToken(const Doc& doc)
 {
-    auto type = commands.back().first.type;
-    if (type != DocType::CONCAT &&
-        !(type == DocType::GROUP && commands.back().first.layout == LayoutPolicy::LEGACY)) {
-        return false;
-    }
-    auto command = std::move(commands.back());
-    commands.pop_back();
-    for (auto it = command.first.members.rbegin(); it != command.first.members.rend(); ++it) {
-        commands.emplace_back(std::move(*it), command.second);
-    }
-    return true;
+    return doc.type == DocType::CONCAT && doc.members.size() > 1 && doc.members[1].type == DocType::LINE_SUFFIX;
 }
 
-void AppendParenthesizedCall(std::vector<Doc>& parts, std::vector<std::pair<Doc, Mode>>& commands)
+const std::string& CallToken(const Doc& doc)
 {
-    int depth = 0;
-    do {
-        // Expose comment-wrapped delimiters before counting parentheses, so
-        // an annotated ')' cannot consume following statements or block ends.
-        if (g_expandTransparentCommand(commands)) {
-            continue;
+    return IsAnnotatedToken(doc) ? doc.members.front().value : doc.value;
+}
+
+bool IsCallSuffixBoundary(const Doc& part)
+{
+    return part.breakKind == BreakKind::STATEMENT || part.type == DocType::SEPARATE ||
+        (part.type == DocType::STRING && part.value != "(" && part.value != ")" && part.value != ",");
+}
+
+size_t CallSuffixSize(const std::vector<std::pair<Doc, Mode>>& commands)
+{
+    constexpr size_t trailingClosureParts = 2;
+    // Fill may already have split inline comments from their delimiters.
+    auto skipComments = [&commands](size_t end) {
+        while (end > 0 && commands[end - 1].first.type == DocType::LINE_SUFFIX) {
+            --end;
         }
-        auto part = std::move(commands.back().first);
-        commands.pop_back();
-        depth += part.value == "(" ? 1 : part.value == ")" ? -1 : 0;
-        parts.emplace_back(std::move(part));
-    } while (!commands.empty() && depth > 0);
+        return end;
+    };
+    size_t end = commands.size();
+    if (end > 0 && CallToken(commands.back().first) == "?") {
+        end = skipComments(end - 1);
+    }
+    const bool hasArgs = end > 0 && CallToken(commands[end - 1].first) == "(";
+    if (hasArgs) {
+        int depth = 0;
+        do {
+            const auto& part = commands[--end].first;
+            if (IsCallSuffixBoundary(part)) {
+                return 0;
+            }
+            const auto& token = CallToken(part);
+            depth += token == "(" ? 1 : token == ")" ? -1 : 0;
+        } while (end > 0 && depth > 0);
+        if (depth != 0) {
+            return 0;
+        }
+    }
+    const size_t afterArgs = end;
+    end = skipComments(end);
+    // Keep trailing closures inside the method segment's ALIGN scope, anchored
+    // before arguments wrap, so the closure inherits the method's base indent.
+    if (end >= trailingClosureParts && commands[end - 1].first.type == DocType::STRING &&
+        commands[end - 1].first.value == " " &&
+        commands[end - trailingClosureParts].first.type == DocType::LAMBDA) {
+        return commands.size() - end + trailingClosureParts;
+    }
+    return hasArgs ? commands.size() - afterArgs : 0;
 }
 
 void AppendCallSuffix(std::vector<Doc>& parts, std::vector<std::pair<Doc, Mode>>& commands)
 {
-    constexpr size_t trailingClosureParts = 2;
-    if (!commands.empty() && commands.back().first.value == "(") {
-        AppendParenthesizedCall(parts, commands);
-    }
-    // Keep trailing closures inside the method segment's ALIGN scope, anchored
-    // before arguments wrap, so the closure inherits the method's base indent.
-    if (commands.size() >= trailingClosureParts && commands.back().first.type == DocType::STRING &&
-        commands.back().first.value == " " &&
-        commands[commands.size() - trailingClosureParts].first.type == DocType::LAMBDA) {
-        parts.emplace_back(std::move(commands.back().first));
-        commands.pop_back();
-        parts.emplace_back(std::move(commands.back().first));
+    for (size_t remaining = CallSuffixSize(commands); remaining > 0; --remaining) {
+        auto& doc = commands.back().first;
+        // Leave the final ')' comment and its line boundary outside the chain.
+        if (remaining == 1 && IsAnnotatedToken(doc)) {
+            parts.emplace_back(std::move(doc.members.front()));
+            doc.members.erase(doc.members.begin());
+            return;
+        }
+        parts.emplace_back(std::move(doc));
         commands.pop_back();
     }
 }
