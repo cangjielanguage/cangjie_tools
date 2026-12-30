@@ -9,6 +9,7 @@ package cjpm.implement
 import std.collection.*
 import std.fs.*
 import std.env.*
+import std.regex.Regex
 import cjpm.config.*
 import cjpm.util.Result
 
@@ -196,16 +197,42 @@ private func resolveScriptModulePath(depName: String, path: String): Option<Stri
     return member
 }
 
+// Keep the declaration as the source of truth. The lock may only supply a compatible pin.
+private func applyScriptPin(name: String, declared: DepInfo, locked: DepInfo): Unit {
+    if (declared.isGitDep() && locked.isGitDep() && !locked.isPathDep()) {
+        let (_, error) = locked.isAlternative(declared)
+        if (error.isEmpty()) {
+            declared.commitId = declared.commitId ?? locked.commitId
+            return
+        }
+    } else if (declared.isCenterRepoDep() && locked.isCenterRepoDep() &&
+        let Some(requirement) <- declared.version && let Some(version) <- locked.version) {
+        try {
+            if (Regex(REGEXP_VERSION).matches(version) && RequireVersion(name, requirement).isMatchWith(version)) {
+                declared.version = version
+                return
+            }
+        } catch (_: Exception) {
+            eprintln("Warning: ignoring invalid locked version for script dependency '${name}'")
+            return
+        }
+    } else if (declared.isPathDep() && declared.path == locked.path) {
+        return
+    }
+    eprintln("Warning: ignoring incompatible lock entry for script dependency '${name}'")
+}
+
 func getScriptDeps(scriptConfig: ScriptConfig): HashMap<String, DepInfo> {
     let deps = scriptConfig.scriptDep
-    let (loadFlag, lockFile) = loadLockFile(scriptConfig.modulePath)
-    if (!loadFlag) {
+    if (deps.isEmpty()) {
         return deps
     }
-
-    for ((depName, depInfo) in lockFile.scripts) {
-        if (deps.contains(depName)) {
-            deps.add(depName, depInfo)
+    let (loadFlag, lockFile) = loadLockFile(scriptConfig.modulePath)
+    if (loadFlag) {
+        for ((name, declared) in deps) {
+            if (let Some(locked) <- lockFile.scripts.get(name)) {
+                applyScriptPin(name, declared, locked)
+            }
         }
     }
     return deps
@@ -213,6 +240,7 @@ func getScriptDeps(scriptConfig: ScriptConfig): HashMap<String, DepInfo> {
 
 func writeScriptLock(rootPath: String, scriptDeps: HashMap<String, DepInfo>): Bool {
     if (scriptDeps.isEmpty()) {
+        resolvedScriptDeps[getCanonicalPath(rootPath)] = HashMap<String, DepInfo>()
         return true
     }
 
