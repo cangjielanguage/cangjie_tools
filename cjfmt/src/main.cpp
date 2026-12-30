@@ -17,6 +17,8 @@
 #include <filesystem>
 #endif
 #include <istream>
+#include <cstdint>
+#include <limits>
 #include <string>
 
 #include <regex>
@@ -41,14 +43,22 @@ int FmtFile(const std::string& fmtFilePath, const std::string& fileOutputPath, c
         return ERR;
     }
 
+    const auto length = source->size();
+    if (length > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
+        Errorln("Formatted source is too large to write: " + fileOutputPath);
+        return ERR;
+    }
     std::ofstream outStream(fileOutputPath, std::ios::out | std::ios::binary);
     if (!outStream.is_open()) {
         Errorln("Create target file error!");
         return ERR;
     }
-    auto length = source->size();
-    (void)outStream.write(source->data(), static_cast<long>(length));
+    (void)outStream.write(source->data(), static_cast<std::streamsize>(length));
     outStream.close();
+    if (!outStream) {
+        Errorln("Cannot write formatted source file: " + fileOutputPath);
+        return ERR;
+    }
     return OK;
 }
 
@@ -400,8 +410,6 @@ int DoFormat(const Region& region)
     int result;
     if (!fmtDirPath.empty()) {
         result = FmtDir(fmtDirPath, dirOutputPath);
-        Println("Formatting complete.");
-        return result;
     } else {
         if (fmtFilePath.size() < MINIMUM_CJ_FILE_NAME || !HasEnding(fmtFilePath, ".cj")) {
             Errorln("CangjieFormat only support Cangjie source code file!");
@@ -409,13 +417,14 @@ int DoFormat(const Region& region)
             return ERR;
         }
         if (EditFileNameAndPath(fmtFilePath, fileOutputPath) == ERR) {
-            Println("Formatting complete.");
             return ERR;
         }
         result = FmtFile(fmtFilePath, fileOutputPath, region);
-        Println("Formatting complete.");
-        return result;
     }
+    if (result == OK) {
+        Println("Formatting complete.");
+    }
+    return result;
 }
 
 int GetRegionFromArgs(Region& region, std::string optarg)
