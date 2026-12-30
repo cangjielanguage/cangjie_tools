@@ -8,10 +8,13 @@ package cjpm.implement
 
 import std.collection.*
 import std.fs.*
+import std.io.ByteBuffer
 import std.regex.*
 import stdx.serialization.serialization.*
 import stdx.encoding.json.*
 import stdx.compress.*
+import stdx.compress.tar.{TarEntryType, TarReader}
+import stdx.compress.zlib.{DecompressInputStream, WrapType}
 import cjpm.config.*
 import stdx.crypto.common.CryptoException
 
@@ -459,6 +462,59 @@ func verifyReadme(): Bool {
     return fileExistsWithExactName(root.join(README_ZH_FILE))
 }
 
+// Limit diagnostics to printable, single-line text, even for invalid archive names.
+private func cjpEntryLabel(name: String, kind: TarEntryType): String {
+    let label = StringBuilder()
+    for (c in name.runes()) {
+        if (label.size >= 96) {
+            label.append("...")
+            break
+        }
+        label.append(if (c >= r' ' && c <= r'~' && c != r'\'') { c } else { r'?' })
+    }
+    return "'${label.toString()}' (${kind})"
+}
+
+private func validCjpPath(name: String, packageDir: Path, staging: Path): Bool {
+    if (name.isEmpty() || name.contains("\\") || name.contains(":") || name.contains("\0") ||
+        !Path(name).isRelative() || name.split("/").iterator().any({part => part == ".."})) {
+        return false
+    }
+    let target = staging.join(name).normalize().toString()
+    let root = packageDir.toString()
+    return target == root || target.startsWith(root + Path.Separator)
+}
+
+/**
+ * Validate the entire source package before extraction.
+ * @throws Exception if an archive entry has an invalid path or an unsupported type.
+ */
+private func checkCjpEntries(buffer: Array<UInt8>, staging: Path, packageName: String): Unit {
+    let packageDir = staging.join(packageName).normalize()
+    let gzip = DecompressInputStream(ByteBuffer(buffer), wrap: GzipFormat)
+    let entries = TarReader(gzip)
+    try {
+        for (entry in entries) {
+            if (!validCjpPath(entry.name, packageDir, staging)) {
+                throw Exception("Invalid cjp entry path: ${cjpEntryLabel(entry.name, entry.entryType)}")
+            }
+            match (entry.entryType) {
+                case TarEntryType.Directory | TarEntryType.RegularFile |
+                    TarEntryType.V7RegularFile | TarEntryType.ContiguousFile => continue
+                case _ =>
+                    let reason = if (entry.entryType == TarEntryType.Symlink) {
+                        "Symbolic links are not allowed in cjp packages"
+                    } else {
+                        "Unsupported entry type in cjp package"
+                    }
+                    throw Exception("${reason}: ${cjpEntryLabel(entry.name, entry.entryType)}")
+            }
+        }
+    } finally {
+        gzip.close()
+    }
+}
+
 // uncompress cjp package
 func uncompressCjp(org: String, name: String, version: String, buffer: Array<UInt8>, localRepo: String): (Bool, String) {
     // prepare temp directory
@@ -467,7 +523,7 @@ func uncompressCjp(org: String, name: String, version: String, buffer: Array<UIn
         join(if (org.isEmpty()) { "default" } else { org }).
         join("temp-${finalDirName}").
         toString()
-    let cjpTempPath = Path(repositoryTempPath).join("${finalDirName}.cjp")
+    let packageDir = Path(repositoryTempPath).join(finalDirName)
     try {
         // prepare base directory
         let ready = if (deleteDirectory(repositoryTempPath)) { createDirectory(repositoryTempPath) } else { false }
@@ -475,30 +531,16 @@ func uncompressCjp(org: String, name: String, version: String, buffer: Array<UIn
             return (false, "${finalDirName} load failed with error while uncompressing and saving repository cache")
         }
 
-        // save temp file
-        File.writeTo(cjpTempPath, buffer)
+        let staging = canonicalize(Path(repositoryTempPath))
+        checkCjpEntries(buffer, staging, finalDirName)
+        TarGzip.extract(fromStream: ByteBuffer(buffer), destDir: repositoryTempPath, overwrite: false)
 
-        // uncompress
-        TarGzip.extract(fromTarGzip: cjpTempPath.toString(), destDir: repositoryTempPath, overwrite: true)
-
-        // check if correct directory and extra directory exists
-        let dirList = getDirectoryList(repositoryTempPath)
-        let finalRepositoryPath = Path(localRepo).join("source").
-            join(if (org.isEmpty()) { "default" } else { org }).
-            join(finalDirName)
-        if (dirList.iterator().any({f: FileInfo => f.name == "${finalDirName}"})) {
-            rename(Path(repositoryTempPath).join(finalDirName), to: finalRepositoryPath, overwrite: true)
-        } else {
+        // Recheck the actual directory before publishing it to the cache.
+        if (!FileInfo(packageDir).isDirectory() || canonicalize(packageDir).parent != staging) {
             return (false, "${finalDirName} load failed with incorrect content in cjp package")
         }
-        if ((dirList.size > 1) || getFileList(repositoryTempPath).size > 1) {
-            eprint("Warning: extra contents will be ignored in package '${finalDirName}'")
-            if (!org.isEmpty()) {
-                eprint(" from org '${org}'")
-            }
-            eprintln(", please report to cangjie team")
-        }
-
+        let finalRepositoryPath = Path(repositoryTempPath).parent.join(finalDirName)
+        rename(packageDir, to: finalRepositoryPath, overwrite: true)
         return (true, "${finalDirName} load success")
     } catch (e: Exception) {
         eprintln(e.message)
