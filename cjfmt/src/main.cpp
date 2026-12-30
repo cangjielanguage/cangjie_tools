@@ -448,6 +448,10 @@ int GetRegionFromArgs(Region& region, std::string optarg)
         Errorln("Invalid region format, start line number should be less than or equal end line number.");
         return ERR;
     }
+    if (region.startLine < 1) {
+        Errorln("Invalid region format, line numbers must be at least 1.");
+        return ERR;
+    }
     return OK;
 }
 
