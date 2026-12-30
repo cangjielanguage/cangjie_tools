@@ -324,12 +324,17 @@ void ConnectionTransaction(sqldb::Connection &sqlConnect, std::function<void()> 
     try {
 #endif
         callback();
+        sqlConnect.execute("COMMIT");
 #ifndef NO_EXCEPTIONS
     } catch (...) {
-        sqlConnect.execute("ROLLBACK");
+        try {
+            sqlConnect.execute("ROLLBACK");
+        } catch (...) {
+            std::cerr << "Database upgrade rollback failed\n";
+        }
+        std::cerr << "Database upgrade transaction failed\n";
     }
 #endif
-    sqlConnect.execute("COMMIT");
 }
 
 // add catch for db execute error

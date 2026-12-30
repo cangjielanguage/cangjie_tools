@@ -14,6 +14,7 @@ import platform
 import shutil
 import stat
 import subprocess
+import tempfile
 import sys
 from subprocess import PIPE
 from pathlib import Path
@@ -55,17 +56,25 @@ def resolve_path(path):
     if os.path.isabs(path):
         return path
     return os.path.abspath(path)
+def fetch_dependency(url, directory, revision):
+    # Publish the checkout only after verifying the pinned revision.
+    with tempfile.TemporaryDirectory(dir=THIRDPARTY_DIR) as temp:
+        checkout = os.path.join(temp, "source")
+        subprocess.run(["git", "init", checkout], check=True)
+        subprocess.run(["git", "fetch", "--depth=1", url, revision], cwd=checkout, check=True)
+        actual = subprocess.check_output(["git", "rev-parse", "FETCH_HEAD"], cwd=checkout, text=True).strip()
+        if actual != revision:
+            raise RuntimeError(f"Unexpected revision for {directory}")
+        subprocess.run(["git", "checkout", "--detach", revision], cwd=checkout, check=True)
+        os.rename(checkout, os.path.join(THIRDPARTY_DIR, directory))
+
+
 def download_json():
-    cmd = ["git", "clone", "-b", "OpenHarmony-v6.0-Release", "--depth=1", JSON_GIT, "json-v3.11.3"]
-    subprocess.run(cmd, cwd=THIRDPARTY_DIR, check=True)
+    fetch_dependency(JSON_GIT, "json-v3.11.3", "3c3d8e61bde0f2e8aaa206a102e50fed7b9b2199")
 
 
 def download_flatbuffers(args):
-    cmd = ["git", "clone", "-b", "master", FLATBUFFER_GIT, "flatbuffers", "-c", "core.protectNTFS=false"]
-    subprocess.run(cmd, cwd=THIRDPARTY_DIR, check=True)
-    checkout_cmd = ["git", "checkout", "8355307828c7a6bc6bae9d2dba48ad3ab0b5ff2d"]
-    flatbuffers_dir = os.path.join(THIRDPARTY_DIR, "flatbuffers")
-    subprocess.run(checkout_cmd, cwd=flatbuffers_dir, check=True)
+    fetch_dependency(FLATBUFFER_GIT, "flatbuffers", "8355307828c7a6bc6bae9d2dba48ad3ab0b5ff2d")
 
 
 def generate_flat_header():
@@ -94,8 +103,8 @@ def generate_flat_header():
     shutil.copy(header_path, new_header_path)
 
 def download_sqlite(args):
-    cmd = ["git", "clone", "-b", "OpenHarmony-v6.0-Release", "--depth=1", SQLITE_GIT, "sqlite3"]
-    subprocess.run(cmd, cwd=THIRDPARTY_DIR, check=True)
+    fetch_dependency(SQLITE_GIT, "sqlite3", "b33815fc8e60e9fe45f79f678caf25cccb4e5687")
+
 
 def build_sqlite_amalgamation():
     sqlite_dir = os.path.join(THIRDPARTY_DIR, "sqlite3")
