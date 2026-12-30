@@ -164,7 +164,6 @@ class DepModel {
     }
 
     private func resolveDependencies(memberMockUsed: Bool): BuildCheckResult {
-        var mockUsed = memberMockUsed
         // get all dependencies from central repository
         this.depAnalysisEngine.replaceMap = this.replaceMap
         if (!this.depAnalysisEngine.analyseRepoDeps()) {
@@ -203,6 +202,11 @@ class DepModel {
         }
 
         propagateFeatures()
+        return checkResolvedModules(memberMockUsed)
+    }
+
+    private func checkResolvedModules(memberMockUsed: Bool): BuildCheckResult {
+        var mockUsed = memberMockUsed
 
         if (COMMON_INFO.inWorkspace) {
             this.globalConfig.overrideCompileOption = COMMON_INFO.overrideCompileOption
@@ -478,8 +482,8 @@ class DepModel {
     }
 
     private func checkModulePackages(path: String, tomlInfo: TomlInfo): BuildCheckResult {
-        if (!verifyModuleConfigPost(tomlInfo, path, isTest: this.globalConfig.isTest,
-            isDebug: this.globalConfig.isDebug)) {
+        if (!verifyModuleConfigPost(tomlInfo, path,
+            WorkspaceCheckOptions(isDebug: this.globalConfig.isDebug, isTest: this.globalConfig.isTest))) {
             return FAILED_BUILD_CHECK_RESULT
         }
 

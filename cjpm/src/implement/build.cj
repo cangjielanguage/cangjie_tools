@@ -408,12 +408,12 @@ func prepareBuild(buildConfig: BuildConfig, curResolveData: ModuleResolve): Unit
 
 private func collectParentPackages(buildConfig: BuildConfig): Unit {
     for (pkgName in buildConfig.packageList.all) {
-        var parentPkg = getParentPkgName(pkgName)
-        while (!parentPkg.isEmpty()) {
-            if (buildConfig.packageList.all.contains(parentPkg) || buildConfig.requiredForTests) {
-                buildConfig.hasSubPkgs.add(parentPkg)
+        for (i in (pkgName.size - 1)..0 : -1 where pkgName[i] == b'.') {
+            let parentPkg = pkgName[0..i]
+            if (!buildConfig.requiredForTests && !buildConfig.packageList.all.contains(parentPkg)) {
+                continue
             }
-            parentPkg = getParentPkgName(parentPkg)
+            buildConfig.hasSubPkgs.add(parentPkg)
         }
     }
 }
