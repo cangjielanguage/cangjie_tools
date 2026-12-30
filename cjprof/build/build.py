@@ -224,13 +224,14 @@ def build(args):
     prepare_build()
     """cjprof build"""
     LOG.info("begin build...\n")
+    jni_cache_arg = "-DCJPROF_SKIP_JNI:BOOL=" + ("ON" if args.skip_jni else "OFF")
 
     """build windows executables from Linux"""
     if args.target == "windows-x86_64":
         if not os.path.exists(CMAKE_BUILD_DIR):
             os.makedirs(CMAKE_BUILD_DIR)
         output = subprocess.Popen(
-            ["cmake", HOME_DIR] + generate_cmake_defs(args),
+            ["cmake", HOME_DIR] + generate_cmake_defs(args) + [jni_cache_arg],
             cwd=CMAKE_BUILD_DIR,
             stdout=PIPE,
         )
@@ -247,6 +248,11 @@ def build(args):
         return
 
     if os.path.exists(CMAKE_BUILD_DIR):
+        output = subprocess.Popen(
+            ["cmake", "-S", HOME_DIR, "-B", CMAKE_BUILD_DIR, jni_cache_arg],
+            stdout=PIPE,
+        )
+        log_output(output)
         if IS_WINDOWS:
             output = subprocess.Popen(
                 ["mingw32-make", "-j" + str(args.jobs)],
@@ -263,7 +269,7 @@ def build(args):
         else:
             generator = "Ninja"
         output = subprocess.Popen(
-            ["cmake", HOME_DIR, "-G", generator] + generate_cmake_defs(args),
+            ["cmake", HOME_DIR, "-G", generator] + generate_cmake_defs(args) + [jni_cache_arg],
             cwd=CMAKE_BUILD_DIR,
             stdout=PIPE,
         )
@@ -326,11 +332,17 @@ def install(args):
         stdout=PIPE,
     )
     log_output(output)
-    if output.returncode != 0:
-        LOG.fatal("install failed")
-    run_jni_script(["install"])
-
-    shutil.copytree(os.path.join(BUILD_DIR, "..", "bridge", "jni", "dist"), os.path.join(install_path, "lib"), dirs_exist_ok=True)
+    with open(os.path.join(CMAKE_BUILD_DIR, "CMakeCache.txt"), encoding="utf-8") as cache_file:
+        skip_jni = any(line.strip() == "CJPROF_SKIP_JNI:BOOL=ON" for line in cache_file)
+    if skip_jni:
+        LOG.info("skipping JNI install as configured at build time")
+    else:
+        run_jni_script(["install"])
+        shutil.copytree(
+            os.path.join(BUILD_DIR, "..", "bridge", "jni", "dist"),
+            os.path.join(install_path, "lib"),
+            dirs_exist_ok=True,
+        )
     LOG.info("end install targets...")
 
 

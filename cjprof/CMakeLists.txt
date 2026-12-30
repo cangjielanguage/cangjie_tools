@@ -75,6 +75,7 @@ include_directories(include)
 add_subdirectory(src)
 
 option(BUILD_TESTING "Build the gtest-based C++ API tests" OFF)
+option(CJPROF_SKIP_JNI "Skip building and installing the JNI bridge" OFF)
 if(BUILD_TESTING)
     enable_testing()
     add_subdirectory(tests)

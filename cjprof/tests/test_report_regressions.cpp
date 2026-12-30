@@ -7,9 +7,11 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <regex>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include "Analyzer/HeapAnalyzer.h"
 #include "Analyzer/HttpContext.h"
 #include "Analyzer/HttpHandlers.h"
 #include "Cjprof.h"
@@ -25,7 +27,8 @@ void AppendBigEndian(std::string& data, uint64_t value, int bytes)
     }
 }
 
-bool WriteSnapshot(const std::string& path, unsigned instanceCount, bool includeExtraRoots = false)
+bool WriteSnapshot(const std::string& path, unsigned instanceCount, bool includeExtraRoots = false,
+    std::optional<uint8_t> referencedObjectRootTag = std::nullopt)
 {
     std::string data("CANGJIE PROFILE 1.0.2\0", 22);
     AppendBigEndian(data, 8, 4); // Object ID width.
@@ -34,24 +37,45 @@ bool WriteSnapshot(const std::string& path, unsigned instanceCount, bool include
     AppendBigEndian(data, 8, 4);
     AppendBigEndian(data, 1, 4);
     data += "Item";
+    if (referencedObjectRootTag.has_value()) {
+        data.push_back(0x01); // STRING
+        AppendBigEndian(data, 9, 4);
+        AppendBigEndian(data, 2, 4);
+        data += "Child";
+    }
 
     std::string heap;
     heap.push_back(0x20); // CLASS_DUMP
     AppendBigEndian(heap, 10, 4);
     AppendBigEndian(heap, 1, 4);
     AppendBigEndian(heap, 100, 4);
+    if (referencedObjectRootTag.has_value()) {
+        heap.push_back(0x20); // CLASS_DUMP
+        AppendBigEndian(heap, 11, 4);
+        AppendBigEndian(heap, 2, 4);
+        AppendBigEndian(heap, 100, 4);
+    }
     for (unsigned id = 1; id <= instanceCount; ++id) {
         heap.push_back(includeExtraRoots && id == 2 ? 0x25 : 0x21); // Pinned or regular instance.
         AppendBigEndian(heap, id, 8);
-        AppendBigEndian(heap, 10, 4);
+        AppendBigEndian(heap, referencedObjectRootTag.has_value() && id == 2 ? 11 : 10, 4);
         const bool selfReference = includeExtraRoots && id == 3;
-        AppendBigEndian(heap, selfReference ? 1 : 0, 4);
-        if (selfReference) {
-            AppendBigEndian(heap, id, 8);
+        const bool referencesSecondObject = referencedObjectRootTag.has_value() && id == 1;
+        AppendBigEndian(heap, selfReference || referencesSecondObject ? 1 : 0, 4);
+        if (selfReference || referencesSecondObject) {
+            AppendBigEndian(heap, referencesSecondObject ? 2 : id, 8);
         }
     }
     heap.push_back(0x01); // ROOT_GLOBAL
     AppendBigEndian(heap, 1, 8);
+    if (referencedObjectRootTag.value_or(0) != 0) {
+        heap.push_back(static_cast<char>(*referencedObjectRootTag));
+        AppendBigEndian(heap, 2, 8);
+        if (*referencedObjectRootTag == 0x02) {
+            AppendBigEndian(heap, 1, 4); // Thread ID.
+            AppendBigEndian(heap, 0, 4); // Frame ID.
+        }
+    }
     if (includeExtraRoots) {
         for (unsigned frame : {0U, 1U}) {
             heap.push_back(0x02); // ROOT_LOCAL
@@ -240,6 +264,51 @@ TEST(DominanceReportRegression, CountsAllHiddenDescendants)
         }
     }
     EXPECT_EQ(cutoffNodes, 1U);
+}
+
+TEST_F(SnapshotReportRegression, CountsReferencedGcRootsIndependently)
+{
+    const std::string path = paths.front();
+    for (uint8_t rootTag : {0, 0x01, 0x02, 0xff}) {
+        SCOPED_TRACE(static_cast<unsigned>(rootTag));
+        ASSERT_TRUE(WriteSnapshot(path, 2, false, rootTag));
+        HeapAnalyzer analyzer;
+        ASSERT_TRUE(analyzer.SetData(path));
+        ASSERT_TRUE(analyzer.Analyze(false));
+
+        testing::internal::CaptureStdout();
+        analyzer.ShowObject();
+        const auto output = testing::internal::GetCapturedStdout();
+        const std::string expected = rootTag == 0 ? "208" : "104";
+        EXPECT_TRUE(std::regex_search(output, std::regex("Item +1 +104 +" + expected + "\\b"))) << output;
+        EXPECT_TRUE(std::regex_search(output, std::regex("Child +1 +104 +104\\b"))) << output;
+    }
+}
+
+TEST(FragmentReportRegression, IncludesAllBucketsOccupiedByLastObject)
+{
+    cjprof::SnapshotInfo snapshot{};
+    snapshot.address_range_start = 0x10000;
+    snapshot.address_range_end = 0x1c000;
+    std::vector<cjprof::HeapObject> objects(2);
+    objects[0].object_id = 0x10000;
+    objects[0].size = 48 * 1024;
+    objects[0].category = ObjectCategory::INSTANCE_OBJECT;
+    objects[1].object_id = 0x1c000;
+    objects[1].size = 128 * 1024;
+    objects[1].category = ObjectCategory::LARGE_OBJECT;
+    cjprof::HttpContext context;
+    context.snapshotInfo = &snapshot;
+    context.objects = &objects;
+
+    const auto report = nlohmann::json::parse(cjprof::HttpHandlers::handleFragmentDistribution(context));
+    EXPECT_EQ(report.at("total_address_range"), 176 * 1024);
+    const auto& segments = report.at("rows").at(0).at("segments");
+    ASSERT_EQ(segments.size(), 2U);
+    EXPECT_EQ(segments.at(0).at("type"), "INSTANCE_OBJECT");
+    EXPECT_EQ(segments.at(0).at("size"), 64 * 1024);
+    EXPECT_EQ(segments.at(1).at("type"), "LARGE_OBJECT");
+    EXPECT_EQ(segments.at(1).at("size"), 112 * 1024);
 }
 
 } // namespace

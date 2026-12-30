@@ -34,8 +34,15 @@ target_link_libraries(cjprof_gtest PRIVATE
 # binary can be run by gtest_discover_tests at build time without needing
 # LD_LIBRARY_PATH. -Wl,-rpath, is what actually lands in the binary;
 # BUILD_RPATH with a generator expression is unreliable on cmake 3.16.
-target_link_options(cjprof_gtest PRIVATE
-    "-Wl,-rpath,$<TARGET_FILE_DIR:prof>")
+if(WIN32)
+    add_custom_command(TARGET cjprof_gtest POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:prof>" "$<TARGET_FILE_DIR:cjprof_gtest>"
+    )
+else()
+    target_link_options(cjprof_gtest PRIVATE
+        "-Wl,-rpath,$<TARGET_FILE_DIR:prof>")
+endif()
 
 # Locate heap snapshot test data. The .data files (heap.data,
 # heap_multi_ref.data) ship inside the cjprof repo under tests/, so the tests
