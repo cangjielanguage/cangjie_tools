@@ -267,6 +267,43 @@ class DepModel {
         return true
     }
 
+    private func prepareModuleConfig(tomlInfo: TomlInfo): Bool {
+        if (!COMMON_INFO.inWorkspace && (this.globalConfig.rootName == tomlInfo.pkg.name)) {
+            this.replaceMap = tomlInfo.replaceDeps
+
+            for ((name, replaceModule) in this.replaceMap) {
+                // Replacements are declared by the entry module, even for transitive dependencies.
+                if (let Some(path) <- replaceModule.path && Path(path).isRelative()) {
+                    replaceModule.path = getPath(this.globalConfig.rootPath, path)
+                }
+                if (let Some(version) <- replaceModule.version) {
+                    let versionReq = RequireVersion(name, version)
+                    if (!versionReq.isSingleVersion()) {
+                        eprintln("Error: dependencies in 'replace' from central repository should be a single version, not a version range")
+                        return false
+                    }
+                }
+            }
+
+            if (!checkProjectCombineAtDepResolve(this.globalConfig, tomlInfo)) {
+                return false
+            }
+        }
+
+        if (!tomlInfo.profile.build.combined.isEmpty() && !this.globalConfig.isProjectCombine) {
+            if (this.globalConfig.isForScript) {
+                println("Warning: module '${tomlInfo.pkg.name}' will not be compiled as " +
+                    "combined module when depended by build.cj")
+            } else if (!COMMON_INFO.inWorkspace && (this.globalConfig.rootName == tomlInfo.pkg.name)) {
+                this.rootConfiguredCombined = true
+            } else if (COMMON_INFO.inWorkspace &&
+                COMMON_INFO.currentMembers.contains(getCanonicalPath(tomlInfo.pkg.path))) {
+                this.combinedConfiguredMembers.add(getCanonicalPath(tomlInfo.pkg.path))
+            }
+        }
+        return true
+    }
+
     func depCheck(path: String, preName: String, prePath: String, requires: ?DepInfo,
         rootTomlDocument!: ?ModuleTomlDocument = None): BuildCheckResult {
         // Check the path exists.
@@ -285,37 +322,9 @@ class DepModel {
         if (!this.verifyToml(tomlInfo, path, curModulePath)) {
             return FAILED_BUILD_CHECK_RESULT
         }
-        if (!COMMON_INFO.inWorkspace && (this.globalConfig.rootName == tomlInfo.pkg.name)) {
-            this.replaceMap = tomlInfo.replaceDeps
-
-            // check central-repository replacement
-            for ((name, replaceModule) in this.replaceMap) {
-                if (let Some(version) <- replaceModule.version) {
-                    let versionReq = RequireVersion(name, version)
-                    if (!versionReq.isSingleVersion()) {
-                        eprintln("Error: dependencies in 'replace' from central repository should be a single version, not a version range")
-                        return FAILED_BUILD_CHECK_RESULT
-                    }
-                }
-            }
-
-            if (!checkProjectCombineAtDepResolve(this.globalConfig, tomlInfo)) {
-                return FAILED_BUILD_CHECK_RESULT
-            }
+        if (!this.prepareModuleConfig(tomlInfo)) {
+            return FAILED_BUILD_CHECK_RESULT
         }
-
-        if (!tomlInfo.profile.build.combined.isEmpty() && !this.globalConfig.isProjectCombine) {
-            if (this.globalConfig.isForScript) {
-                println("Warning: module '${tomlInfo.pkg.name}' will not be compiled as " +
-                    "combined module when depended by build.cj")
-            } else if (!COMMON_INFO.inWorkspace && (this.globalConfig.rootName == tomlInfo.pkg.name)) {
-                this.rootConfiguredCombined = true
-            } else if (COMMON_INFO.inWorkspace &&
-                COMMON_INFO.currentMembers.contains(getCanonicalPath(tomlInfo.pkg.path))) {
-                this.combinedConfiguredMembers.add(getCanonicalPath(tomlInfo.pkg.path))
-            }
-        }
-
         if (let Some(depInfo) <- requires) {
             if (let Some(outputType) <- depInfo.outputType) {
                 tomlInfo.pkg.outputType = outputType
