@@ -10,6 +10,7 @@
 #include "cangjie/Basic/Print.h"
 #include "cangjie/Parse/Parser.h"
 #include "cangjie/Utils/FileUtil.h"
+#include "cangjie/Utils/StdUtils.h"
 
 #ifdef __linux__
 #include <sys/stat.h>
@@ -437,22 +438,13 @@ int GetRegionFromArgs(Region& region, std::string optarg)
         return ERR;
     }
     auto colonPos = lineNumbers.find(':');
-#ifndef CANGJIE_ENABLE_GCOV
-    try {
-#endif
-        region.startLine = std::stoi(lineNumbers.substr(0, colonPos));
-        region.endLine = std::stoi(lineNumbers.substr(colonPos + 1, (lineNumbers.size() - colonPos) - 1));
-        region.isWholeFile = false;
-#ifndef CANGJIE_ENABLE_GCOV
-    } catch (const std::out_of_range& e) {
+    auto start = Stoi(lineNumbers.substr(0, colonPos));
+    auto end = Stoi(lineNumbers.substr(colonPos + 1));
+    if (!start || !end) {
         Errorln("Invalid region format, number out of range.");
         return ERR;
-    } catch (const std::invalid_argument& e) {
-        Errorln("Invalid region format, invalid number.");
-        return ERR;
     }
-#endif
-
+    region = Region(*start, *end, false);
     if (region.startLine > region.endLine) {
         Errorln("Invalid region format, start line number should be less than or equal end line number.");
         return ERR;

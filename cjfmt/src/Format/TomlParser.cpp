@@ -5,7 +5,7 @@
 // See https://cangjie-lang.cn/pages/LICENSE for license information.
 
 #include "Format/TomlParser.h"
-#include <limits>
+#include "cangjie/Utils/StdUtils.h"
 
 using namespace Cangjie::Format;
 
@@ -70,26 +70,11 @@ std::optional<TomlParser::ValueType> TomlParser::ParseValue(const std::string& v
         return false;
     }
 
-    // Process integers.
-    if (!trimmedValue.empty() &&
-        (std::isdigit(trimmedValue[0]) || trimmedValue[0] == '-' || trimmedValue[0] == '+')) {
-#ifndef CANGJIE_ENABLE_GCOV
-        try {
-#endif
-            size_t idx;
-            long intValue = std::stol(trimmedValue, &idx);
-            // Check if the entire string was converted and ensure it is within the int range
-            if (idx == trimmedValue.size() && intValue >= std::numeric_limits<int>::min() &&
-                intValue <= std::numeric_limits<int>::max()) {
-                return static_cast<int>(intValue);
-            }
-#ifndef CANGJIE_ENABLE_GCOV
-        } catch (const std::out_of_range&) {
-            // Value is outside representable range, treat as invalid TOML scalar.
-        } catch (const std::invalid_argument&) {
-            // Not a valid integer format, keep fallback behavior.
-        }
-#endif
+    // Stoi accepts a numeric prefix, so check all digits after the optional sign.
+    const auto digitStart = trimmedValue.find_first_of("+-") == 0 ? 1U : 0U;
+    if (digitStart < trimmedValue.size() &&
+        trimmedValue.find_first_not_of("0123456789", digitStart) == std::string::npos) {
+        return Cangjie::Stoi(trimmedValue);
     }
 
     // Process the string (remove the quotes)
