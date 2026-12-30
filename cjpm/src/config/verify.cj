@@ -20,7 +20,7 @@ let EXAMPLE_ENV_NAME: String = "CJ_ENV_NAME"
 // Basic string for version.
 let FORMAT_OF_VERSION: String = "(([1-9][0-9]+)|[0-9])\\.(([1-9][0-9]+)|[0-9])\\.(([1-9][0-9]+)|[0-9])"
 // Regexp version.
-public let REGEXP_VERSION: String = "^${FORMAT_OF_VERSION}$"
+public let REGEXP_VERSION: String = "^${FORMAT_OF_VERSION}\\z"
 let EXAMPLE_MODULE_VERSION: String = "1.0.0"
 // Regexp repo-dependency require.
 let REGEXP_REQUIRE_UNIT: String = "((${FORMAT_OF_VERSION})|((\\(|([\\(\\[]\\s*${FORMAT_OF_VERSION}))\\s*,\\s*(\\)|(${FORMAT_OF_VERSION}\\s*[\\)\\]]))))"
@@ -33,7 +33,7 @@ let EXAMPLE_CJC_VERSION: String = "1.0.0"
 let REGEXP_C_LIB_NAME: String = "^[A-Za-z0-9\\._\\-#%\\+,=@\\[\\]\\^\\{\\}~]+$"
 // Regexp condition value.
 let REGEXP_PKG_VALUE: String = "_*[a-zA-Z][_a-zA-Z0-9]*"
-let REGEXP_CONDITON_VALUE: String = "^${REGEXP_PKG_VALUE}$"
+let REGEXP_CONDITON_VALUE: String = "^${REGEXP_PKG_VALUE}\\z"
 let REGEXP_FULL_PKG_CONDITION_VALUE: String = "^${REGEXP_PKG_VALUE}(\\.${REGEXP_PKG_VALUE})*$"
 let EXAMPLE_CONDITON_VALUE: String = "cfg_1"
 
