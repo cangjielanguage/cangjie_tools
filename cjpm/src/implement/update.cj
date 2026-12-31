@@ -71,7 +71,8 @@ public func doUpdate(): Bool {
         if (!tomlInfo.pkg.organization.isEmpty()) {
             tomlInfo.pkg.name = tomlInfo.pkg.organization + "::" + tomlInfo.pkg.name
         }
-        if (!verifyModuleConfig(tomlInfo, finalDep.sourcePath, DIR_CURRENT, requireCLibs: false)) {
+        if (!verifyModuleConfig(tomlInfo, finalDep.sourcePath, DIR_CURRENT,
+            WorkspaceCheckOptions(requireCLibs: false))) {
             return false
         }
     }
@@ -109,7 +110,7 @@ func updateDepMap(path: String, preName: String, prePath: String, requires: ?Dep
         }
     }
 
-    if (!verifyModuleConfig(tomlInfo, curModulePath, DIR_CURRENT, requireCLibs: false)) {
+    if (!verifyModuleConfig(tomlInfo, curModulePath, DIR_CURRENT, WorkspaceCheckOptions(requireCLibs: false))) {
         return false
     }
 

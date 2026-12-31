@@ -156,6 +156,10 @@ public class TargetConfig <: Serializable<TargetConfig> {
     public var debugTargetInfo: TargetInfo = TargetInfo()
     public var releaseTargetInfo: TargetInfo = TargetInfo()
 
+    func profileTargetInfo(isDebug: Bool): TargetInfo {
+        return if (isDebug) { debugTargetInfo } else { releaseTargetInfo }
+    }
+
     // Serialize of toml is useless.
     public func serialize(): DataModel {
         return DataModelStruct()
@@ -239,12 +243,7 @@ func resolveTargetInfo(path: String, targetConfigMap: HashMap<String, TargetConf
 
     let targetConfig = targetConfigMap[targetName]
     let targetInfo = targetConfig.commonTargetInfo
-    let profileTargetInfo = if (isDebug) {
-        targetConfig.debugTargetInfo
-    } else {
-        targetConfig.releaseTargetInfo
-    }
-    if (!replaceTargetInfo(path, targetInfo, profileTargetInfo, targetName, isTest)) {
+    if (!replaceTargetInfo(path, targetInfo, targetConfig.profileTargetInfo(isDebug), targetName, isTest)) {
         return (false, None)
     }
     return (true, Some(targetInfo))
@@ -265,24 +264,22 @@ func mergeTargetConfig(path: String, oriInfo: TargetInfo, targetConfigMap: HashM
 }
 
 public func verifyTargetConfig(targetConfigMap: HashMap<String, TargetConfig>, path: String, configFilePath: String,
-    isTest!: Bool = false, requireCLibs!: Bool = true): Bool {
-    if (targetConfigMap.contains(targetConfigName) && (!verifyTargetInfo(
-        targetConfigMap[targetConfigName].commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[targetConfigName].debugTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[targetConfigName].releaseTargetInfo, path, configFilePath, isTest, requireCLibs))) {
-        return false
-    }
-    if (!crossCompileTarget.isEmpty() && targetConfigMap.contains(crossCompileTarget) && (!verifyTargetInfo(
-        targetConfigMap[crossCompileTarget].commonTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[crossCompileTarget].debugTargetInfo, path, configFilePath, isTest, requireCLibs) ||
-        !verifyTargetInfo(targetConfigMap[crossCompileTarget].releaseTargetInfo, path, configFilePath, isTest, requireCLibs))) {
-        return false
+    options: WorkspaceCheckOptions): Bool {
+    for (name in [targetConfigName, crossCompileTarget] where !name.isEmpty()) {
+        if (let Some(config) <- targetConfigMap.get(name)) {
+            if (!verifyTargetInfo(config.commonTargetInfo, path, configFilePath, options)) {
+                return false
+            }
+            if (!verifyTargetInfo(config.profileTargetInfo(options.isDebug), path, configFilePath, options)) {
+                return false
+            }
+        }
     }
     return true
 }
 
-func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: String, isTest: Bool,
-    requireCLibs: Bool): Bool {
+func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: String,
+    options: WorkspaceCheckOptions): Bool {
     if (!safeCheck(targetInfo.compileOption, configFilePath) ||
         !safeCheck(targetInfo.overrideCompileOption, configFilePath) || !safeCheck(targetInfo.linkOption, configFilePath
     )) {
@@ -295,7 +292,7 @@ func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: Stri
         "'target.${targetInfo.targetName}.dependencies' field at ${configFilePath}", path)) {
         return false
     }
-    if (isTest &&
+    if (options.isTest &&
         !verifyDependencyConfig(targetInfo.testDependencies,
         "'target.${targetInfo.targetName}.test-dependencies' field at ${configFilePath}", path)) {
         return false
@@ -309,7 +306,7 @@ func verifyTargetInfo(targetInfo: TargetInfo, path: String, configFilePath: Stri
         return false
     }
     if (!verifyCLibConfig(targetInfo.ffi.cLibs, path, configFilePath, targetString: "target.${targetInfo.targetName}.",
-        requireCLibs: requireCLibs)) {
+        requireCLibs: options.requireCLibs)) {
         return false
     }
 
