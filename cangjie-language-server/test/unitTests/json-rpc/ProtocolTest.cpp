@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include "Protocol.h"
+#include "URI.h"
 
 using json = nlohmann::json;
 using namespace ark;
@@ -18,6 +19,19 @@ protected:
         MessageHeaderEndOfLine::SetIsDeveco(false);
     }
 };
+
+TEST_F(ProtocolTest, ParsesUriAuthorityAndEscapes)
+{
+    EXPECT_EQ(URI::Parse("file:/workspace/demo/src/main.cj"), URI("file", "", "/demo/src/main.cj"));
+    EXPECT_EQ(URI::Parse("file:/x/workspace/main.cj"), URI("file", "", "/workspace/main.cj"));
+    EXPECT_EQ(URI::Parse("file:///workspace/demo"), URI("file", "", "/workspace/demo"));
+    EXPECT_EQ(URI::Parse("file:/a"), URI("file", "", "/a"));
+    EXPECT_EQ(URI::Parse("file:/"), URI("file", "", "/"));
+    EXPECT_EQ(URI::Parse("file://host"), URI("file", "host", ""));
+    EXPECT_EQ(URI::Parse("file://"), URI("file", "", ""));
+    EXPECT_EQ(URI::Parse("file:///a%20b%2f%2F"), URI("file", "", "/a b//"));
+    EXPECT_EQ(URI::Parse("file:///a%gg%Z1%"), URI("file", "", "/a%gg%Z1%"));
+}
 
 // Test case for DidOpenTextDocumentParams FromJSON
 TEST_F(ProtocolTest, FromJSON_DidOpenTextDocumentParams_ValidInput) {

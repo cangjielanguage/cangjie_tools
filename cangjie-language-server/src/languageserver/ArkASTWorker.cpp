@@ -259,14 +259,17 @@ void ArkASTWorker::RunWithASTCache(
 
 int ArkASTWorker::GetFileIDForCompletion(const std::string &file) const
 {
+    auto *project = CompilerCangjieProject::GetInstance();
     if (Options::GetInstance().IsOptionSet("test")) {
-        auto fileID = CompilerCangjieProject::GetInstance()->GetFileID(file);
-        if (fileID.has_value()) {
-            return static_cast<int>(fileID.value());
+        auto fileID = project->GetFileID(file);
+        if (fileID && *fileID != 0) {
+            return static_cast<int>(*fileID);
         }
-        return -1;
     }
-    return CompilerCangjieProject::GetInstance()->GetFileIDForCompete(file);
+    // A shared source can still have a semantic AST after its package cache misses.
+    std::lock_guard<std::recursive_mutex> lock(project->fileCacheMtx);
+    int cachedID = project->GetFileIDForCompete(file);
+    return cachedID > 0 ? cachedID : -1;
 }
 
 bool ArkASTWorker::ParseAndInvokeWithASTCache(const std::string &name,
