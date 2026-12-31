@@ -319,11 +319,8 @@ public:
                    const std::string& packageName)
     {
         if (!pLRUCache) { return {}; }
-        if (pLRUCache->HasCache(packageName)) {
-            if (!pLRUCache->Get(packageName)) {
-                return {};
-            }
-            return pLRUCache->Get(packageName)->GetExtendDecls(type);
+        if (auto ci = pLRUCache->Get(packageName)) {
+            return ci->GetExtendDecls(type);
         }
         return {};
     };
@@ -333,11 +330,8 @@ public:
                    const std::string& packageName, const AST::File& curFile)
     {
         if (!pLRUCache) { return {}; }
-        if (pLRUCache->HasCache(packageName)) {
-            if (!pLRUCache->Get(packageName)) {
-                return {};
-            }
-            return pLRUCache->Get(packageName)->GetAllVisibleExtendMembers(type, curFile);
+        if (auto ci = pLRUCache->Get(packageName)) {
+            return ci->GetAllVisibleExtendMembers(type, curFile);
         }
         return {};
     };
@@ -346,17 +340,11 @@ public:
                                       Expr &expr, bool hasLocalDecl, const std::string &pkgForNoSrc)
     {
         if (!pLRUCache) { return {}; }
-        if (pLRUCache->HasCache(ctx.fullPackageName)) {
-            if (!pLRUCache->Get(ctx.fullPackageName)) {
-                return {};
-            }
-            return pLRUCache->Get(ctx.fullPackageName)->GetGivenReferenceTarget(ctx, scopeName, expr, hasLocalDecl);
+        if (auto ci = pLRUCache->Get(ctx.fullPackageName)) {
+            return ci->GetGivenReferenceTarget(ctx, scopeName, expr, hasLocalDecl);
         }
-        if (pLRUCache->HasCache(pkgForNoSrc)) {
-            if (!pLRUCache->Get(pkgForNoSrc)) {
-                return {};
-            }
-            return pLRUCache->Get(pkgForNoSrc)->GetGivenReferenceTarget(ctx, scopeName, expr, hasLocalDecl);
+        if (auto ci = pLRUCache->Get(pkgForNoSrc)) {
+            return ci->GetGivenReferenceTarget(ctx, scopeName, expr, hasLocalDecl);
         }
         return {};
     };
@@ -587,7 +575,7 @@ public:
 private:
     CompilerCangjieProject(Callbacks *cb, lsp::IndexDatabase *arkIndexDB);
 
-    bool InitCache(const std::unique_ptr<LSPCompilerInstance> &lspCI, const std::string &pkgForPath,
+    bool InitCache(LSPCompilerInstance *lspCI, const std::string &pkgForPath,
                    bool isInModule = true);
 
     void InitParseCacheForComplete(const std::unique_ptr<LSPCompilerInstance> &lspCI, const std::string &pkgForPath);
@@ -703,7 +691,7 @@ private:
 
     void StorePackageCache(const std::string& pkgName);
 
-    void ReleaseMemoryAsync();
+    void ReleaseCompilationMemory();
 
     std::string modulesHome;
     std::string stdLibPath;
