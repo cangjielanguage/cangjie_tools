@@ -360,13 +360,12 @@ func getScriptDepLink(modulePath: String, buildConfig: BuildConfig): Option<Arra
         }
     }
 
-    let target = if (buildConfig.isCrossCompile) { targetConfigName } else { crossCompileTarget }
     let compileTask: CompileTask = CompileTask(
         id: TaskId.BuildScriptCompile,
         fullName: "build-script",
         targetDir: buildConfig.globalConfig.targetDir,
         isCrossCompile: buildConfig.isCrossCompile,
-        target: target,
+        target: targetConfigName,
         outputType: Exe,
         isDebug: buildConfig.isDebug,
         isCov: buildConfig.isCov,

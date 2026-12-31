@@ -81,7 +81,7 @@ public const REMOVE_OUTPUT: String = ">/dev/null 2>&1"
 
 @When[os == "Linux" || os == "macOS"]
 public func makeExeName(name: String): String {
-    return name
+    return swapOrgName(name)
 }
 
 @When[os == "Linux"]
@@ -196,10 +196,7 @@ public func makeDylibName(file: String): String {
 
 @When[os == "Windows"]
 public func makeExeName(name: String): String {
-    if (name.endsWith(".exe")) {
-        return name
-    }
-    return name + ".exe"
+    return makeTargetExeName(name, "windows-gnu")
 }
 
 @When[os == "Windows"]
